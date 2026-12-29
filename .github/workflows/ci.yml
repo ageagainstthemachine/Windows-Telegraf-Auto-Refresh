@@ -28,12 +28,13 @@ jobs:
         run: ./build/Build-Release.ps1
 
   test:
-    name: Test (${{ matrix.os }}, Telegraf ${{ matrix.telegraf }})
+    name: ${{ matrix.suite }} tests (${{ matrix.os }}, Telegraf ${{ matrix.telegraf }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
+        suite: [Update, EndToEnd] # the names of the test files, side by side to save time
         os: [windows-2022, windows-2025]
         telegraf: ["1.32.0", "1.41.0"] # the oldest supported version and a current one
     defaults:
@@ -50,7 +51,8 @@ jobs:
       - name: Test
         env:
           TELEGRAF_VERSION: ${{ matrix.telegraf }}
-        run: ./build/Invoke-Tests.ps1 -RequireElevated
+          SUITE: ${{ matrix.suite }}
+        run: ./build/Invoke-Tests.ps1 -RequireElevated -Filter "$env:SUITE.Tests.ps1"
 
   # A single check for branch protection and releases to require, whatever the matrix looks like
   ci-passed:

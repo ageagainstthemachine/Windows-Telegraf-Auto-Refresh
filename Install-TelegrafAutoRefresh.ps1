@@ -10,10 +10,14 @@ param (
     #A file that holds only the InfluxDB token. Without it, the script asks for the token.
     [string] $TokenFile,
     #The telegraf.exe to install. By default, the one in the same folder as this script.
-    [string] $TelegrafPath = (Join-Path $PSScriptRoot 'telegraf.exe'),
+    [string] $TelegrafPath = "$PSScriptRoot\telegraf.exe",
     [ValidateRange(5, 1440)] [int] $RefreshMinutes = 60
 )
 $ErrorActionPreference = 'Stop'
+#As administrator, only load modules that belong to Windows. The user's own folder with modules comes first otherwise, and
+#programs without administrator rights can change what is in it. This comes before anything that loads a module.
+$modulePath = $env:PSModulePath
+$env:PSModulePath = "$PSHOME\Modules"
 
 $serviceName = 'telegraf'
 $taskName = 'Telegraf Auto Refresh'
@@ -152,8 +156,13 @@ try
     #Copies get the access rules of the folder they are copied to
     Copy-Item -LiteralPath $TelegrafPath -Destination $telegraf
     foreach ($name in $scripts) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $installDir }
-    #Otherwise Windows can refuse to run them, because they came from the internet
-    Get-ChildItem -LiteralPath $installDir -File | Unblock-File
+    foreach ($file in [IO.Directory]::GetFiles($installDir))
+    {
+        #A copy stays read-only if the original was, and then it can't be deleted
+        [IO.File]::SetAttributes($file, 'Normal')
+        #Otherwise Windows can refuse to run it, because it came from the internet
+        Unblock-File -LiteralPath $file
+    }
 
     $step = 'registering the event log source'
     if (-not [Diagnostics.EventLog]::SourceExists($eventSource)) { [Diagnostics.EventLog]::CreateEventSource($eventSource, 'Application') }
@@ -171,17 +180,19 @@ try
 
     $step = 'creating the scheduled task'
     $refresh = Join-Path $installDir 'Update-TelegrafConfig.ps1'
+    #These commands don't follow $ErrorActionPreference when this script is started from an open PowerShell window
+    $stop = @{ ErrorAction = 'Stop' }
     $task = @{
         TaskPath    = '\'
         TaskName    = $taskName
         Description = 'Downloads the Telegraf config, and restarts Telegraf if the config has changed.'
-        Action      = New-ScheduledTaskAction -Execute (Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe') -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$refresh`""
+        Action      = New-ScheduledTaskAction -Execute (Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe') -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$refresh`"" @stop
         #The random delay keeps many computers from asking the server at the same moment
-        Trigger     = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes($RefreshMinutes) -RepetitionInterval (New-TimeSpan -Minutes $RefreshMinutes) -RandomDelay (New-TimeSpan -Minutes 5)
-        Principal   = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest
-        Settings    = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 15)
+        Trigger     = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes($RefreshMinutes) -RepetitionInterval (New-TimeSpan -Minutes $RefreshMinutes) -RandomDelay (New-TimeSpan -Minutes 5) @stop
+        Principal   = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest @stop
+        Settings    = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 15) @stop
     }
-    $null = Register-ScheduledTask @task
+    $null = Register-ScheduledTask @task @stop
 
     Write-Host "Done. Telegraf is running, and its config is refreshed every $RefreshMinutes minutes."
     if ($TokenFile) { Write-Host "Delete $TokenFile now, or keep it somewhere safe. It is no longer needed here." }
@@ -205,3 +216,4 @@ catch
     else { Write-Host "ERROR: $message`nNothing was installed." -ForegroundColor Red }
     exit 1
 }
+finally { $env:PSModulePath = $modulePath }

@@ -193,10 +193,11 @@ function Open-RefreshLock([string] $Path, [int] $Seconds = 60)
         try { return [IO.File]::Create($Path, 1, [IO.FileOptions]::DeleteOnClose) }
         catch
         {
-            #Anything but "in use by another process" won't go away by waiting
-            $problem = $_.Exception.GetBaseException()
-            if (($problem.HResult -band 0xFFFF) -ne 32) { throw }
-            if ((Get-Date) -gt $limit) { throw 'Another refresh is still running.' }
+            #32 is "in use by another process", and 5 is "access denied", which Windows also says while the other refresh
+            #is just removing the file. Anything else won't go away by waiting.
+            $reason = $_.Exception.GetBaseException().HResult -band 0xFFFF
+            if ($reason -notin 5, 32) { throw }
+            if ((Get-Date) -gt $limit) { if ($reason -eq 32) { throw 'Another refresh is still running.' } else { throw } }
             Start-Sleep -Milliseconds 500
         }
     }
@@ -207,7 +208,9 @@ function Get-ServiceToken([string] $Name)
 {
     $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("SYSTEM\CurrentControlSet\Services\$Name")
     if (-not $key) { throw "The service $Name is not installed." }
-    try { $line = @($key.GetValue('Environment')) -like 'INFLUX_TOKEN=?*' | Select-Object -First 1 }
+    #Never pass the token to a cmdlet, not even through a pipeline. With module logging on, Windows writes everything
+    #that cmdlets get to a log that ordinary users can read.
+    try { $line = @(@($key.GetValue('Environment')) -like 'INFLUX_TOKEN=?*')[0] }
     finally { $key.Close() }
     if (-not $line) { throw "The service $Name has no token." }
     return $line.Substring('INFLUX_TOKEN='.Length)
@@ -261,7 +264,7 @@ function Invoke-Refresh([string] $Root = $PSScriptRoot)
     try
     {
         $lock = Open-RefreshLock (Join-Path $folder 'refresh.lock')
-        $settings = Get-Content -LiteralPath (Join-Path $Root 'settings.json') -Raw | ConvertFrom-Json
+        $settings = Get-Content -LiteralPath (Join-Path $Root 'settings.json') -Raw -Encoding UTF8 | ConvertFrom-Json
         $url = Assert-ConfigUrl $settings.configUrl
         $token = Get-ServiceToken $settings.serviceName
         $config = Get-RemoteConfig $url $token

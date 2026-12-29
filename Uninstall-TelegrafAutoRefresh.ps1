@@ -6,6 +6,10 @@
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '')]
 param ()
 $ErrorActionPreference = 'Stop'
+#As administrator, only load modules that belong to Windows. The user's own folder with modules comes first otherwise, and
+#programs without administrator rights can change what is in it. This comes before anything that loads a module.
+$modulePath = $env:PSModulePath
+$env:PSModulePath = "$PSHOME\Modules"
 
 $serviceName = 'telegraf'
 $taskName = 'Telegraf Auto Refresh'
@@ -35,15 +39,21 @@ function Remove-InstalledFile([string] $Path)
     if (-not $deleted) { throw "$Path could not be deleted: $reason" }
 }
 
-#Never deletes what is in the folder
+#Never deletes what is in the folder. A folder that can't be deleted is no reason to fail, as all that was installed is gone.
 function Remove-EmptyFolder([string] $Path)
 {
     if (-not [IO.Directory]::Exists($Path)) { return }
     if (@([IO.Directory]::GetFileSystemEntries($Path)).Count)
     {
-        Write-Host "$Path was kept, because it still contains files that the installer didn't put there."
+        Write-Host "$Path was kept, because it still contains something that the installer didn't put there."
+        return
     }
-    else { [IO.Directory]::Delete($Path) }
+    try { [IO.Directory]::Delete($Path) }
+    catch
+    {
+        Write-Host "$Path is empty, but could not be deleted: $($_.Exception.GetBaseException().Message)"
+        Write-Host 'Close any window that is open in that folder, then delete the folder yourself.'
+    }
 }
 
 try
@@ -79,9 +89,10 @@ try
     if ($task)
     {
         Write-Host 'Removing the scheduled task...'
-        $task | Stop-ScheduledTask
+        #These commands don't follow $ErrorActionPreference when this script is started from an open PowerShell window
+        $task | Stop-ScheduledTask -ErrorAction Stop
         if (-not (Wait-Until { (Get-ScheduledTask -TaskPath '\' -TaskName $taskName).State -ne 'Running' })) { throw 'The scheduled task does not stop.' }
-        $task | Unregister-ScheduledTask -Confirm:$false
+        $task | Unregister-ScheduledTask -Confirm:$false -ErrorAction Stop
     }
 
     #The token is in the registry key of the service, and goes with it
@@ -111,7 +122,7 @@ try
     if ($installed)
     {
         Write-Host 'Removing the installed files...'
-        foreach ($name in 'telegraf.conf', 'telegraf.previous.conf', 'telegraf.new.conf') { Remove-InstalledFile (Join-Path $configDir $name) }
+        foreach ($name in 'telegraf.conf', 'telegraf.previous.conf', 'telegraf.new.conf', 'refresh.lock') { Remove-InstalledFile (Join-Path $configDir $name) }
         #This script and settings.json go last, so that it can be run again if something fails before that
         foreach ($name in 'telegraf.exe', 'Update-TelegrafConfig.ps1', 'Uninstall.cmd', 'Uninstall-TelegrafAutoRefresh.ps1', 'settings.json')
         {
@@ -119,6 +130,7 @@ try
         }
         #A folder can't be removed while it is the current one
         if ("$(Get-Location)\" -like "$installDir\*") { Set-Location ([Environment]::SystemDirectory) }
+        [Environment]::CurrentDirectory = [Environment]::SystemDirectory
         Remove-EmptyFolder $configDir
         Remove-EmptyFolder $installDir
     }
@@ -130,3 +142,4 @@ catch
     Write-Host "ERROR: $($_.Exception.GetBaseException().Message)" -ForegroundColor Red
     exit 1
 }
+finally { $env:PSModulePath = $modulePath }
