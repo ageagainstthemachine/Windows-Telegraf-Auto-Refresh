@@ -2,6 +2,26 @@
 
 All notable changes to this project are described here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+
+The start of version 2. It is not finished, and has no release yet.
+
+### Added
+
+- New PowerShell scripts for Windows 10, Server 2016 and newer, with Telegraf 1.32 and newer:
+  - `Install-TelegrafAutoRefresh.ps1` takes its settings as parameters, and asks for the token without showing it, or reads it from a file.
+  - `Update-TelegrafConfig.ps1` runs every hour, and restarts Telegraf only if the configuration has changed and is valid. It writes changes, rejected configurations and failures to the event log.
+  - `Uninstall-TelegrafAutoRefresh.ps1` removes everything the installer added, and nothing else.
+  - `Install.cmd` and `Uninstall.cmd` start these with a double-click.
+
+### Changed
+
+- Only administrators and SYSTEM can read the token and the configuration. There is no machine-wide variable anymore.
+
+### Removed
+
+- The batch scripts. They stay available in version 1.0.0.
+
 ## [1.0.0]
 
 First release. It is the original batch scripts with their serious bugs fixed, for Telegraf 1.27.x and older.

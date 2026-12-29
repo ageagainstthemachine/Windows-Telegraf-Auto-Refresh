@@ -18,7 +18,8 @@ $name = "Windows-Telegraf-Auto-Refresh-$version"
 $staging = Join-Path $dist $name
 $null = New-Item -ItemType Directory -Path $staging
 #Listed one by one, so that nothing else, such as a local telegraf.exe, can end up in a release
-foreach ($item in 'install_telegraf.cmd', 'restart_telegraf.cmd', 'uninstall_telegraf.cmd', 'README.md', 'CHANGELOG.md', 'LICENSE')
+foreach ($item in 'Install.cmd', 'Uninstall.cmd', 'Install-TelegrafAutoRefresh.ps1', 'Update-TelegrafConfig.ps1',
+    'Uninstall-TelegrafAutoRefresh.ps1', 'README.md', 'CHANGELOG.md', 'LICENSE')
 {
     $source = Join-Path $root $item
     if ($item -like '*.cmd' -and [IO.File]::ReadAllText($source) -match '(?<!\r)\n')
