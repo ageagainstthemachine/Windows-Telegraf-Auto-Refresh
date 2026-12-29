@@ -113,9 +113,7 @@ It uses the token in the `INFLUX_TOKEN` variable, collects once, and sends nothi
 | `actively refused it` or a timeout | Wrong address or port, the server is down, or a firewall is in the way |
 | The task's **Last Run Result** is `0x1` | The last refresh failed. Run the command above. |
 
-## More information
-
-The background to these scripts is described [here](https://julianmcconnell.com/posts/Automatic_Telegraf_Config_Refreshes/).
+## Feedback
 
 If you see something I have missed, something I should do differently or could do better, or something that could be added, please let me know.
 
