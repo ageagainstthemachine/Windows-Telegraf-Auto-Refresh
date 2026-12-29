@@ -238,20 +238,21 @@ Describe 'Batch scripts' -Tag 'Elevated' {
         It 'with the example token and URL' {
             $run = Invoke-Batch (Join-Path (New-InstallFolder -Token $exampleToken -Url $exampleUrl) 'install_telegraf.cmd')
             $run.ExitCode | Should -Be 1
+            $run.Output | Should -Match 'Set your InfluxDB token'
             Assert-NothingInstalled
         }
 
         It 'with only the example URL' {
             $run = Invoke-Batch (Join-Path (New-InstallFolder -Url $exampleUrl) 'install_telegraf.cmd')
             $run.ExitCode | Should -Be 1
-            $run.Output | Should -Match 'config URL'
+            $run.Output | Should -Match 'Set your InfluxDB Telegraf config URL'
             Assert-NothingInstalled
         }
 
         It 'with only the example token' {
             $run = Invoke-Batch (Join-Path (New-InstallFolder -Token $exampleToken) 'install_telegraf.cmd')
             $run.ExitCode | Should -Be 1
-            $run.Output | Should -Match 'token'
+            $run.Output | Should -Match 'Set your InfluxDB token'
             Assert-NothingInstalled
         }
 
@@ -321,6 +322,10 @@ Describe 'Batch scripts' -Tag 'Elevated' {
             Test-Collecting | Should -BeTrue
         }
 
+        It 'has a scheduled task that runs within the next hour' {
+            (Get-RestartTask | Get-ScheduledTaskInfo).NextRunTime | Should -BeLessThan (Get-Date).AddMinutes(61)
+        }
+
         It 'refuses to install a second time' {
             $run = Install-UnderTest
             $run.ExitCode | Should -Be 1
@@ -369,10 +374,16 @@ Describe 'Batch scripts' -Tag 'Elevated' {
             finally { [IO.File]::WriteAllText($served, $goodConfig) }
         }
 
-        It 'still restarts when one input fails to collect' {
+        It 'still restarts when one input fails to collect, <Name>' -TestCases @(
+            @{ Name = 'with messages on the screen'; LogFile = $false }
+            @{ Name = 'with messages in a log file'; LogFile = $true }
+        ) {
+            param ($LogFile)
             Start-TelegrafIfNeeded
             $before = Get-ServicePid
-            $failing = "$goodConfig`n[[inputs.exec]]`n  commands = ['cmd /c exit 3']`n  data_format = `"influx`""
+            $config = $goodConfig
+            if ($LogFile) { $config = $config.Replace('[agent]', "[agent]`n  logfile = '$(Join-Path $work 'telegraf.log')'") }
+            $failing = "$config`n[[inputs.exec]]`n  commands = ['cmd /c exit 3']`n  data_format = `"influx`""
             [IO.File]::WriteAllText($served, $failing)
             try
             {
@@ -446,6 +457,22 @@ Describe 'Batch scripts' -Tag 'Elevated' {
             Get-Service telegraf -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
         }
 
+        It 'cleans up after an installation that failed halfway' {
+            #A read-only telegraf.exe from an earlier installation can't be overwritten
+            $null = New-Item -ItemType Directory -Path $installDir
+            Set-Content "$installDir\restart_telegraf.cmd" 'old'
+            Set-Content "$installDir\telegraf.exe" 'old'
+            Set-ItemProperty "$installDir\telegraf.exe" -Name IsReadOnly -Value $true
+
+            $run = Install-UnderTest
+            $run.ExitCode | Should -Be 1
+            $run.Output | Should -Match 'failed while copying files'
+            Get-Service telegraf -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+
+            (Invoke-Batch (Join-Path (New-InstallFolder) 'uninstall_telegraf.cmd')).ExitCode | Should -Be 0
+            Assert-NothingInstalled
+        }
+
         It 'finishes when telegraf.exe is already gone' {
             (Install-UnderTest).ExitCode | Should -Be 0
             Stop-Service telegraf -Force
@@ -458,6 +485,48 @@ Describe 'Batch scripts' -Tag 'Elevated' {
             $run = Invoke-Batch (Join-Path (New-InstallFolder) 'uninstall_telegraf.cmd')
             $run.ExitCode | Should -Be 0
             Assert-NothingInstalled
+        }
+    }
+
+    Context 'A Telegraf that was installed in another way' {
+        BeforeEach { Reset-Machine; Start-ConfigServer }
+        AfterEach
+        {
+            Stop-ConfigServer
+            Reset-Machine
+            Remove-Item 'C:\Program Files\InfluxData' -Recurse -Force -ErrorAction SilentlyContinue
+        }
+
+        It 'is left alone by the installer and uninstaller, in <Folder>' -TestCases @(
+            @{ Folder = 'C:\Program Files\InfluxData\telegraf' }
+            #Telegraf's own instructions use the same folder as these scripts
+            @{ Folder = 'C:\Program Files\Telegraf' }
+        ) {
+            param ($Folder)
+            $null = New-Item -ItemType Directory -Path $Folder -Force
+            Set-Content "$Folder\telegraf.exe" 'theirs'
+            $null = New-Service -Name telegraf -BinaryPathName "`"$Folder\telegraf.exe`" --config `"$Folder\telegraf.conf`""
+            [Environment]::SetEnvironmentVariable('INFLUX_TOKEN', 'theirs', 'Machine')
+
+            foreach ($script in 'install_telegraf.cmd', 'uninstall_telegraf.cmd')
+            {
+                $run = Invoke-Batch (Join-Path (New-InstallFolder) $script)
+                $run.ExitCode | Should -Be 1
+                $run.Output | Should -Match 'Nothing was changed'
+                Get-Service telegraf -ErrorAction SilentlyContinue | Should -Not -BeNullOrEmpty
+                Get-Content "$Folder\telegraf.exe" | Should -Be 'theirs'
+                [Environment]::GetEnvironmentVariable('INFLUX_TOKEN', 'Machine') | Should -Be 'theirs'
+            }
+        }
+
+        It 'is left alone when it has no service' {
+            $null = New-Item -ItemType Directory -Path $installDir
+            Set-Content "$installDir\telegraf.exe" 'theirs'
+            foreach ($script in 'install_telegraf.cmd', 'uninstall_telegraf.cmd')
+            {
+                (Invoke-Batch (Join-Path (New-InstallFolder) $script)).ExitCode | Should -Be 1
+                Get-Content "$installDir\telegraf.exe" | Should -Be 'theirs'
+            }
         }
     }
 

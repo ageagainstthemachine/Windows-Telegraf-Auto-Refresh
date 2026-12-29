@@ -37,7 +37,7 @@ You need:
 
 4. Double-click `install_telegraf.cmd`, and answer **Yes** when Windows asks for permission. Windows may first warn that the file came from the internet.
 
-**If it worked**, the window ends with `Complete!`. Open **Services** and you will see **Telegraf Data Collector Service** running. Within a few minutes, data from this computer appears in InfluxDB.
+**If it worked**, the window ends with `Complete!`. Open **Services** and you will see **Telegraf Data Collector Service** running. Within a few minutes, data from this computer appears in InfluxDB. If it doesn't, restart the computer once: older versions of Windows may only then give Telegraf its token.
 
 **If it didn't**, the window says why. Where it says nothing was changed, fix the problem and run it again. Otherwise run `uninstall_telegraf.cmd` first.
 
@@ -66,14 +66,21 @@ The exit code is 0 on success and 1 on failure. Without administrator rights, th
 
 Every hour the scheduled task runs `restart_telegraf.cmd`. It first checks that Telegraf can download and load the configuration. If it can, it restarts the service, even when nothing has changed. If it can't, it leaves the running Telegraf alone and tries again an hour later.
 
-The check does not catch everything. For example, a configuration with no outputs passes it, and Telegraf then collects nothing while Windows still shows it as running. Check the data in InfluxDB after changing a configuration.
+The check does not catch everything. In these cases Telegraf collects nothing, while Windows still shows it as running:
+
+- The configuration has no outputs.
+- Telegraf can't connect to an output when it starts.
+- An input that waits for incoming data can't open its network port.
+- The server goes down in the moment between the check and the restart.
+
+A later refresh recovers once the cause is gone. Check the data in InfluxDB after changing a configuration.
 
 On a laptop, Windows doesn't run the task while it is on battery power.
 
 ## Changing settings
 
 - **Configuration:** change it in InfluxDB. It reaches the computer within an hour.
-- **Token:** in a Command Prompt run as administrator, run `setx /M INFLUX_TOKEN "new-token"`. The next refresh uses it.
+- **Token:** in a Command Prompt run as administrator, run `setx /M INFLUX_TOKEN "new-token"`. The next refresh uses it. If data stops arriving after that, restart the computer.
 - **URL:** uninstall, edit `install_telegraf.cmd`, and install again.
 
 ## Security
@@ -86,7 +93,7 @@ Be aware of these before you use this:
 
 ## Uninstall
 
-Double-click `uninstall_telegraf.cmd`, either the one you downloaded or the one in `C:\Program Files\Telegraf`, and answer **Yes**. It removes the task, the service, the token variable and the three installed files. It removes `C:\Program Files\Telegraf` only if the folder is then empty, so files you added yourself stay.
+Double-click `uninstall_telegraf.cmd`, either the one you downloaded or the one in `C:\Program Files\Telegraf`, and answer **Yes**. It removes the task, the service, the token variable and the three installed files. It removes `C:\Program Files\Telegraf` only if the folder is then empty, so files you added yourself stay. If Telegraf was installed in another way, the uninstaller stops without changing anything.
 
 **If you installed with the scripts from before version 1.0.0**, use the new `uninstall_telegraf.cmd`. **Do not run the old one**: it can delete the folder it is run from.
 

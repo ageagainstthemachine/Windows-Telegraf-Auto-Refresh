@@ -13,6 +13,7 @@ If you installed with the scripts from before this release, remove that installa
 ### Fixed
 
 - The uninstaller could delete the folder it was started from, with everything in it. It now deletes only the files the installer put in `C:\Program Files\Telegraf`, and removes that folder only if it is then empty.
+- The installer and uninstaller could overwrite or remove a Telegraf that was installed in another way. They now stop without changing anything.
 - The hourly scheduled task could not start the restart script, because of a missing pair of quotes.
 - The hourly restart stopped Telegraf even when the configuration could not be downloaded or loaded. It now checks first, and leaves Telegraf running if the check fails.
 - The installer carried on after a failed step, and accepted the example token and URL. It now stops with a message.

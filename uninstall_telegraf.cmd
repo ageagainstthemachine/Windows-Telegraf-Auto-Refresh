@@ -40,6 +40,21 @@ if '%errorlevel%' NEQ '0' (
 rem Continue after we have admin privileges...
 set "FAILED="
 
+rem Never touch a Telegraf that was installed in another way. Ours runs from our folder, and only our installer
+rem puts restart_telegraf.cmd there.
+sc query telegraf >nul 2>&1
+if errorlevel 1 goto CHECKFILES
+reg query "HKLM\SYSTEM\CurrentControlSet\Services\telegraf" /v ImagePath 2>nul | findstr /I /L /C:"%TELEGRAF_DIR%\telegraf.exe" >nul
+if errorlevel 1 goto FOREIGN
+if not exist "%TELEGRAF_DIR%\restart_telegraf.cmd" goto FOREIGN
+:CHECKFILES
+if exist "%TELEGRAF_DIR%\telegraf.exe" if not exist "%TELEGRAF_DIR%\restart_telegraf.cmd" goto FOREIGN
+
+rem The token variable may belong to another program if there is no trace of our installation
+set "INSTALLED="
+if exist "%TELEGRAF_DIR%\restart_telegraf.cmd" set "INSTALLED=1"
+schtasks /QUERY /TN "Misc\Restart_Telegraf" >nul 2>&1 && set "INSTALLED=1"
+
 rem The task goes first, so that it can't start the service again while it is being removed
 echo Deleting the scheduled task...
 schtasks /QUERY /TN "Misc\Restart_Telegraf" >nul 2>&1 && (
@@ -57,10 +72,12 @@ sc query telegraf >nul 2>&1 && sc delete telegraf
 sc query telegraf >nul 2>&1 && set "FAILED=1"
 :NOSERVICE
 
+if not defined INSTALLED goto NOTOKEN
 echo Removing the Token environment variable...
 reg query "HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment" /V INFLUX_TOKEN >nul 2>&1 && (
     reg delete "HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment" /F /V INFLUX_TOKEN >nul || set "FAILED=1"
 )
+:NOTOKEN
 
 echo Removing the installed files...
 rem telegraf.exe can stay locked for a moment after the service stops
@@ -90,6 +107,11 @@ rem rd without /S only removes a folder that is empty.
     pause
     cmd /c exit 0
 )
+
+:FOREIGN
+echo ERROR: This computer has a Telegraf that these scripts did not install. Nothing was changed.
+pause
+exit /b 1
 
 :FAIL
 echo ERROR: Telegraf was not completely removed. Restart the computer and run the uninstaller again.

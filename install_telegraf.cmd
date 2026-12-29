@@ -82,15 +82,17 @@ rem Continue after we have admin privileges...
 rem An existing service would make the install fail halfway, so check before changing anything
 sc query telegraf >nul 2>&1
 if not errorlevel 1 goto EXISTS
+rem Only this installer puts restart_telegraf.cmd there, so without it, telegraf.exe belongs to someone else
+if exist "%TELEGRAF_DIR%\telegraf.exe" if not exist "%TELEGRAF_DIR%\restart_telegraf.cmd" goto FOREIGN
 
 rem A wrong URL or token would otherwise only show up later, as a service that sends nothing.
 rem --test collects once and sends nothing. --console stops older Telegraf from acting as a service here.
-rem An input that fails to collect doesn't matter: the config was still loaded.
+rem An input that fails to collect doesn't matter: the config was still loaded. Lines that start with ">" are
+rem collected metrics, and prove the same when the config sends Telegraf's messages to a log file.
 echo Checking that Telegraf can download and load the configuration...
-set "CHECK_LOG=%TEMP%\telegraf_install_check.log"
-"%~dp0telegraf.exe" --console --config "%CONFIG_URL%" --test >"%CHECK_LOG%" 2>&1
-if not errorlevel 1 goto CONFIGOK
-findstr /C:"input plugins recorded" "%CHECK_LOG%" >nul
+set "CHECK_LOG=%TEMP%\telegraf_install_check_%RANDOM%.log"
+"%~dp0telegraf.exe" --console --config "%CONFIG_URL%" --test >"%CHECK_LOG%" 2>&1 && goto CONFIGOK
+findstr /R /C:"input plugins recorded" /C:"^> " "%CHECK_LOG%" >nul
 if not errorlevel 1 goto CONFIGOK
 findstr /C:"E!" "%CHECK_LOG%"
 del "%CHECK_LOG%"
@@ -107,8 +109,9 @@ if not exist "%TELEGRAF_DIR%\" goto FAIL
 rem Next we copy files to directory
 echo Copying Files To Telegraf Program Files Directory...
 set "STEP=copying files"
-copy /Y "%~dp0telegraf.exe" "%TELEGRAF_DIR%\telegraf.exe" >nul || goto FAIL
+rem restart_telegraf.cmd goes first, because the uninstaller recognizes this installation by it
 copy /Y "%~dp0restart_telegraf.cmd" "%TELEGRAF_DIR%\restart_telegraf.cmd" >nul || goto FAIL
+copy /Y "%~dp0telegraf.exe" "%TELEGRAF_DIR%\telegraf.exe" >nul || goto FAIL
 copy /Y "%~dp0uninstall_telegraf.cmd" "%TELEGRAF_DIR%\uninstall_telegraf.cmd" >nul || goto FAIL
 
 rem Now comes the part where we setup the environment variable for token storage
@@ -125,7 +128,7 @@ rem start the telegraf service
 echo Starting the Telegraf Windows service...
 set "STEP=starting the service"
 net start telegraf || goto FAIL
-rem The service reports that it is running before it has read the config, so look again after 5 seconds
+rem Look again after 5 seconds, to catch a crash. A config problem doesn't show here: the service then still says it is running.
 ping -n 6 127.0.0.1 >nul
 sc query telegraf | findstr /C:"RUNNING" >nul || goto FAIL
 
@@ -134,7 +137,7 @@ echo Setting up hourly scheduled task for regular Telegraf Windows service resta
 set "STEP=creating the scheduled task"
 rem Delayed expansion, so that an ampersand or other special character in the URL can't break the command
 setlocal EnableDelayedExpansion
-SCHTASKS /CREATE /F /SC HOURLY /TN "Misc\Restart_Telegraf" /TR "\"%TELEGRAF_DIR%\restart_telegraf.cmd\" \"!CONFIG_URL!\"" /RL HIGHEST /RU SYSTEM /ST 12:00 || goto FAIL
+SCHTASKS /CREATE /F /SC HOURLY /TN "Misc\Restart_Telegraf" /TR "\"%TELEGRAF_DIR%\restart_telegraf.cmd\" \"!CONFIG_URL!\"" /RL HIGHEST /RU SYSTEM /ST 00:00 || goto FAIL
 endlocal
 
 rem All finished (note: comment out the pause if the desire is for this script to be fully automated)
@@ -164,7 +167,13 @@ echo ERROR: restart_telegraf.cmd and uninstall_telegraf.cmd must be in the same 
 goto STOPPED
 
 :EXISTS
-echo ERROR: A Telegraf service is already installed. Uninstall it first. Nothing was changed.
+echo ERROR: A Telegraf service is already installed. Nothing was changed.
+echo If it was installed with these scripts, run uninstall_telegraf.cmd first.
+echo If it was installed in another way, these scripts can't be used next to it.
+goto STOPPED
+
+:FOREIGN
+echo ERROR: %TELEGRAF_DIR% already has a telegraf.exe that these scripts did not install. Nothing was changed.
 goto STOPPED
 
 :BADCONFIG
