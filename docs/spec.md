@@ -153,7 +153,14 @@ Telegraf reads a local file, so it can start while InfluxDB is down.
 
 Windows passes the `Environment` value to that service only. Configs that use `$INFLUX_TOKEN` therefore keep working. By default, ordinary users can read service registry keys, so the installer must restrict this one.
 
-**Main technical risk:** restricting that key might interfere with managing the service. This is tested before anything is built on it. The fallback is to keep the token in a restricted file and write it into the restricted local config during each refresh.
+**Tested on 2026-12-29** on Windows Server 2022 and 2025, with Telegraf 1.32.0 and 1.41.0, using a real service and a real standard user:
+
+- Telegraf gets the token from this value, also after Windows restarts it following a crash.
+- With the key restricted, a standard user can't read the value, change the key's permissions or read the memory of the Telegraf process. Before it was restricted, the same user could read the token.
+- Starting, stopping, changing the start type and uninstalling still work, and none of them reset the permissions.
+- **The order matters.** Restricting the key after the service is installed isn't enough. A standard user who opened the key before then can still read a token that is written later. The installer must create the key with its restricted permissions first, then install the service over it, then write the token.
+
+Not tested: whether Windows keeps the permissions if it makes a backup copy of its service settings at a restart. This is checked in the manual test before v2.0.0.
 
 ## Supported versions
 

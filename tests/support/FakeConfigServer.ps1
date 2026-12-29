@@ -14,6 +14,8 @@ Write-Host "Listening on http://127.0.0.1:$Port/"
 
 while ($true)
 {
+    #Waiting inside AcceptTcpClient can't be interrupted, and stopping a job that does so takes two minutes
+    while (-not $listener.Pending()) { Start-Sleep -Milliseconds 20 }
     $client = $listener.AcceptTcpClient()
     try
     {

@@ -2,9 +2,14 @@
 
 Installs [Telegraf](https://github.com/influxdata/telegraf), the metrics collector, as a Windows service that takes its configuration from an InfluxDB 2 server, and restarts it every hour so that changes to that configuration reach the machine.
 
+> [!IMPORTANT]
+> **The scripts on this page are unfinished.** They are the start of version 2, for Windows 10, Server 2016 and newer. Don't use them yet.
+>
+> **Use [version 1.0.0](https://github.com/ageagainstthemachine/Windows-Telegraf-Auto-Refresh/releases/tag/v1.0.0) instead.** Everything below describes that version. Its scripts, such as `install_telegraf.cmd`, are in the zip file of the release, and no longer in the list of files above.
+
 ## Which version to use
 
-This is **version 1.0.0**: three batch scripts for **Windows 8, 8.1, Server 2012 and Server 2012 R2** with **Telegraf 1.27.x or older**. Newer scripts for Windows 10, Server 2016 and newer are planned as version 2.
+These instructions are for **version 1.0.0**: three batch scripts for **Windows 8, 8.1, Server 2012 and Server 2012 R2** with **Telegraf 1.27.x or older**. Version 2, for Windows 10, Server 2016 and newer, is being developed.
 
 What has and hasn't been tested:
 
