@@ -1,0 +1,7 @@
+# Telegraf is downloaded separately and never committed
+telegraf.exe
+*.zip
+
+# Build and test output
+/dist/
+/TestResults*.xml
