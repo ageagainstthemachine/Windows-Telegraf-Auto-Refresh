@@ -1,6 +1,6 @@
 # Plan
 
-Status: **approved** (2026-12-29). Implements [spec.md](spec.md).
+Status: milestones 1 and 2 are **done**. The details of milestones 3 and 4 are **waiting for approval**. Implements [spec.md](spec.md).
 
 | Milestone | Result | Release |
 |---|---|---|
@@ -9,7 +9,7 @@ Status: **approved** (2026-12-29). Implements [spec.md](spec.md).
 | **3. Failure handling** | Every failure in the spec is handled and tested | None |
 | **4. Documentation and release** | Complete new documentation, tested by following it | v2.0.0 |
 
-Milestones 1 and 2 are detailed here. Milestones 3 and 4 are outlined, and get detailed when milestone 2 is done.
+Milestones 3 and 4 were outlined at first, and detailed when milestone 2 was done.
 
 ## Milestone 1: safe batch scripts (v1.0.0)
 
@@ -136,17 +136,77 @@ One machine can install, pick up a config change, ignore an unchanged config, su
 
 Until v2.0.0 is out, the README on `main` says the new scripts are unfinished and points to v1.0.0.
 
-## Milestone 3: failure handling (outline)
+## Milestone 3: failure handling
 
-- Roll back when Telegraf doesn't stay running on a new config, and don't retry a rejected config (R4, R5)
-- Start Telegraf if it is stopped, unless it is disabled (R7)
-- Clean up after a failed first install (I7), and support running the installer again (I6)
-- Finish an uninstall when parts are missing (U3)
-- Test every remaining failure in v2.0.0 acceptance criteria 4, 5 and 10
+Whatever goes wrong, Telegraf ends up running on the last config that worked, and nothing is left half-installed.
 
-## Milestone 4: documentation and v2.0.0 (outline)
+### 3.1 Refresh recovery
+
+- **Goal:** requirements R4, R5 and R7.
+- **Files:** `Update-TelegrafConfig.ps1`, `tests/Update.Tests.ps1`
+- **Depends on:** milestone 2
+- **Behavior:**
+  - **Watch longer.** After a restart, watch Telegraf for 60 seconds instead of 10. If an output can't connect, Telegraf waits 15 seconds, tries once more and then stops, so 10 seconds is too short.
+  - **Roll back.** If Telegraf stops in that time, put the previous config back, start Telegraf, and end with exit code 4 and event 1004. If it doesn't run on the previous config either, end with exit code 5.
+  - **Remember.** Keep the config that failed as `config\telegraf.rejected.conf`. Skip it until the server has a different one, or until `-Force`. Skipping ends with the same exit code as the rejection, but writes no new event, so the log doesn't fill up every hour.
+  - **Try a rolled-back config again after 24 hours.** This changes R5. A config that fails its check stays bad, but one that was rolled back may only have failed because the server it sends to was down.
+  - **Start a stopped Telegraf,** unless its service is disabled. Wait first if it is still stopping.
+  - **Finish what was interrupted.** If the computer is switched off between saving a new config and restarting Telegraf, the next refresh notices that and restarts it.
+- **Accepted when:** unit tests cover each decision, including an interruption at each step.
+- **Parallel:** no
+
+### 3.2 Installer and uninstaller
+
+- **Goal:** requirements I6, I7 and U3.
+- **Files:** `Install-TelegrafAutoRefresh.ps1`, `Uninstall-TelegrafAutoRefresh.ps1`
+- **Depends on:** 3.1
+- **Interface:**
+  - On a computer that already has this installation, every parameter is optional, and what isn't given stays as it is. That includes the token: a new one is only used with `-TokenFile`, or asked for with the new switch `-ChangeToken`.
+  - Without any parameters, it installs the scripts and `telegraf.exe` from its own folder over the installed ones. This is how to move to a newer version.
+- **Behavior:**
+  - A failed first install removes everything it added, including the registry key.
+  - A failed change puts the old settings, token and files back, and starts Telegraf again.
+  - The uninstaller finishes when the service, task, files or registry entries are partly missing. It still refuses to touch a Telegraf that was installed in another way.
+- **Accepted when:** 3.3 passes.
+- **Parallel:** no
+
+### 3.3 Failure tests
+
+- **Goal:** v2.0.0 acceptance criteria 4, 5 and 10, and the behavior in 3.1 and 3.2, on a real system.
+- **Files:** `tests/EndToEnd.Tests.ps1`, `tests/support/`, `.github/workflows/ci.yml`
+- **Depends on:** 3.1, 3.2
+- **Covers:**
+  - Every case of criterion 4: server down, wrong token, web page, invalid, empty, no inputs, no outputs
+  - A config that passes the checks but whose output can't connect, which must be rolled back
+  - A refresh that is killed halfway, and a Telegraf that is stopped or disabled
+  - Installs and changes that fail at each step, and uninstalls with each part missing
+- **Accepted when:** all pass on the same four combinations as milestone 2, and removing a protection makes its test fail.
+- **Parallel:** no
+
+### 3.4 Review
+
+- **Goal:** the same as 2.5, for these changes. Most important: can any failure leave Telegraf stopped, or leave the token behind?
+- **Files:** none, apart from fixes
+- **Depends on:** 3.1 to 3.3
+- **Accepted when:** no serious findings are open, and CI passes.
+- **Parallel:** no
+
+## Milestone 4: documentation and v2.0.0
 
 Documentation comes after the behavior is settled, so it describes what the scripts really do.
+
+### 4.1 Check the facts
+
+- **Goal:** know the current steps in InfluxDB 2 and Telegraf, from their official documentation: creating a bucket, a config and a token with only the access it needs, and finding the config's address.
+- **Files:** none. The result is a list of steps with sources.
+- **Depends on:** nothing
+- **Parallel:** yes, with milestone 3
+
+### 4.2 Write the documentation
+
+- **Goal:** requirements D1 to D7.
+- **Depends on:** milestone 3, 4.1
+- **Files:**
 
 | Page | Contents |
 |---|---|
@@ -161,13 +221,44 @@ Documentation comes after the behavior is settled, so it describes what the scri
 | `docs/glossary.md` | Plain explanations of the terms used |
 | `CONTRIBUTING.md`, `SECURITY.md`, `docs/releasing.md`, issue and pull request templates | For contributors and maintainers |
 
-Steps:
+- **Must mention:**
+  - A config that puts `$INFLUX_TOKEN` in `[global_tags]` shows the token to every user of the computer, because Telegraf writes those tags to the event log.
+  - The forms of a config that the check for inputs and outputs doesn't recognize, such as `inputs = { cpu = {} }`
+  - A config address can't contain a password, `?` or `#`.
+  - An existing `C:\Program Files\Telegraf` folder stops a first install.
+  - What hasn't been tested: Windows 10 and Server 2016
+- **Accepted when:** every command has been run as written, and CI checks that links between the pages work.
+- **Parallel:** no
 
-1. Check the InfluxDB and Telegraf steps against their current official documentation.
-2. Write the pages, and run every command in them.
-3. Have a reviewer who sees only the documentation, not the code, try to follow it and report every point where they had to guess.
-4. The maintainer follows the getting-started guide on their Windows 11 machine with their InfluxDB 2 server. This also covers a reboot with the server unreachable, which CI can't test.
-5. Rehearse, then release v2.0.0 after the maintainer approves.
+### 4.3 Test the documentation
+
+- **Goal:** find every point where a reader has to guess.
+- **Files:** none, apart from fixes to the pages
+- **Depends on:** 4.2
+- **How:** a reviewer gets only the documentation, not the code, and describes what they would do at each step.
+- **Accepted when:** no step needs a guess.
+- **Parallel:** no
+
+### 4.4 Test on the maintainer's machine
+
+- **Goal:** what CI can't show. The maintainer follows the getting-started guide on Windows 11 with their InfluxDB 2 server, using the zip from a release rehearsal.
+- **Files:** `VERSION` (2.0.0) and `CHANGELOG.md` before it, then fixes
+- **Depends on:** 4.3
+- **Covers:**
+  - The double-click launchers, the administrator prompt and the hidden token prompt
+  - Metrics arriving in InfluxDB, and a config change arriving on the machine
+  - A restart of the computer while InfluxDB can't be reached
+  - Whether the token is still protected after restarts, including in any backup copy of the service settings that Windows makes
+  - Uninstalling
+- **Accepted when:** it works without help from outside the documentation.
+- **Parallel:** no
+
+### 4.5 Release
+
+- **Goal:** publish v2.0.0.
+- **Depends on:** 4.4
+- **Steps:** start the real release and stop. **The maintainer approves it.** Then check the published files.
+- **Parallel:** no
 
 ## Delegation
 
@@ -179,11 +270,11 @@ One implementer works at a time. The parallel tasks are small and closely linked
 | Reviewer | 1.6 | general-purpose, told not to edit | Opus 5.6 | High |
 | Implementer | 2.1 to 2.4 | general-purpose | Opus 5.6 | High |
 | Reviewer | 2.5 | general-purpose, told not to edit | Opus 5.6 | High |
-| Implementer | Milestone 3 | general-purpose | Opus 5.6 | High |
-| Reviewer | Milestone 3 | general-purpose, told not to edit | Opus 5.6 | High |
-| Researcher | Milestone 4, step 1 | general-purpose | Sonnet 5.6 | Medium |
-| Implementer | Milestone 4, step 2 | general-purpose | Opus 5.6 | Medium |
-| Reviewer | Milestone 4, step 3 | general-purpose, given only the documentation | Haiku 5.5 | Medium |
+| Implementer | 3.1 to 3.3 | general-purpose | Opus 5.6 | High |
+| Reviewer | 3.4 | general-purpose, told not to edit | Opus 5.6 | High |
+| Researcher | 4.1 | general-purpose | Sonnet 5.6 | Medium |
+| Implementer | 4.2 | general-purpose | Opus 5.6 | Medium |
+| Reviewer | 4.3 | general-purpose, given only the documentation | Haiku 5.5 | Medium |
 
 - **Model choice:** milestone 1 mostly adapts files that already work in PSWinEventLogTool, so it gets the cheaper model. Milestones 2 and 3 handle tokens, permissions and code run as SYSTEM, so they get the stronger one. A smaller model suits the documentation test because it is less likely to fill gaps from its own knowledge.
 - **Reviewers** start without the implementer's reasoning, so they judge the work itself.
@@ -194,7 +285,7 @@ The main session gives out tasks, checks the results, and does everything on Git
 
 ### Where work stops for the maintainer
 
-1. Now, to approve this plan
+1. To approve this plan
 2. To approve the v1.0.0 release
 3. If the token storage test (2.1) fails
 4. After milestone 2, to approve the details of milestones 3 and 4
