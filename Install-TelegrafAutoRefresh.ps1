@@ -10,7 +10,7 @@ param (
     #A file that holds only the InfluxDB token. Without it, the script asks for the token.
     [string] $TokenFile,
     #The telegraf.exe to install. By default, the one in the same folder as this script.
-    [string] $TelegrafPath = "$PSScriptRoot\telegraf.exe",
+    [string] $TelegrafPath,
     [ValidateRange(5, 1440)] [int] $RefreshMinutes = 60
 )
 $ErrorActionPreference = 'Stop'
@@ -18,6 +18,8 @@ $ErrorActionPreference = 'Stop'
 #programs without administrator rights can change what is in it. This comes before anything that loads a module.
 $modulePath = $env:PSModulePath
 $env:PSModulePath = "$PSHOME\Modules"
+#Not set as a default above, because Windows PowerShell doesn't know the folder of the script yet at that point
+if (-not $TelegrafPath) { $TelegrafPath = "$PSScriptRoot\telegraf.exe" }
 
 $serviceName = 'telegraf'
 $taskName = 'Telegraf Auto Refresh'
