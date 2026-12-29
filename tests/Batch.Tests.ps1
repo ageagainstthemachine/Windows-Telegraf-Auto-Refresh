@@ -277,13 +277,12 @@ Describe 'Batch scripts' -Tag 'Elevated' {
             Start-ConfigServer
             $script:install = Install-UnderTest
 
-            #The tests of the restart script need a running Telegraf to start from. The installer provides one,
-            #and a test below checks that. The original installer didn't, so this makes its tests meaningful.
+            #The tests of the restart script need a working Telegraf to start from. A test that failed before
+            #this one can have left it broken, and this keeps one failure from causing others.
             function Start-TelegrafIfNeeded
             {
                 if (-not (Test-Collecting))
                 {
-                    Set-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\telegraf' -Name Environment -Type MultiString -Value "INFLUX_TOKEN=$token"
                     Restart-Service telegraf -Force
                     Test-Collecting | Should -BeTrue
                 }

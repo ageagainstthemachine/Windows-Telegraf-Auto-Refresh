@@ -16,7 +16,6 @@ If you installed with the scripts from before this release, remove that installa
 - The hourly scheduled task could not start the restart script, because of a missing pair of quotes.
 - The hourly restart stopped Telegraf even when the configuration could not be downloaded or loaded. It now checks first, and leaves Telegraf running if the check fails.
 - The installer carried on after a failed step, and accepted the example token and URL. It now stops with a message.
-- A new installation needed a restart of Windows before the Telegraf service received the token.
 - Installing when the scheduled task already existed waited for an answer to a prompt.
 
 ### Changed
