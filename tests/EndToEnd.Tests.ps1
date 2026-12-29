@@ -204,6 +204,17 @@ Describe 'Scripts' -Tag 'Elevated' {
         $script:package = (Get-ChildItem $release -Directory).FullName
         $version = if ($env:TELEGRAF_VERSION) { $env:TELEGRAF_VERSION } else { '1.41.0' }
         Copy-Item -LiteralPath (& (Join-Path $repo 'build\Get-Telegraf.ps1') -Version $version) -Destination $package
+        #As when it comes from a disc image, which must not keep the uninstaller from deleting its copy
+        (Get-Item (Join-Path $package 'telegraf.exe')).IsReadOnly = $true
+
+        #The strictest logging that a company can switch on. Windows then logs every value that is passed to a cmdlet,
+        #in logs that ordinary users can read. The logs get more room, so that nothing is overwritten before it is searched.
+        $script:policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell'
+        $null = New-Item "$policy\ModuleLogging\ModuleNames", "$policy\ScriptBlockLogging" -Force
+        Set-ItemProperty "$policy\ModuleLogging" EnableModuleLogging 1 -Type DWord
+        Set-ItemProperty "$policy\ModuleLogging\ModuleNames" '*' '*'
+        Set-ItemProperty "$policy\ScriptBlockLogging" EnableScriptBlockLogging 1 -Type DWord
+        foreach ($log in 'Windows PowerShell', 'Microsoft-Windows-PowerShell/Operational') { & wevtutil.exe sl $log /ms:268435456 }
 
         #A standard user, made before the first snapshot
         $script:shared = Join-Path $env:ProgramData "telegraf-test-$PID"
@@ -227,6 +238,7 @@ Describe 'Scripts' -Tag 'Elevated' {
         {
             Get-CimInstance Win32_UserProfile -Filter "SID='$userSid'" -OperationTimeoutSec 20 | Remove-CimInstance -OperationTimeoutSec 20 -ErrorAction SilentlyContinue
             Remove-LocalUser -SID $userSid
+            foreach ($key in 'ModuleLogging', 'ScriptBlockLogging') { Remove-Item "$policy\$key" -Recurse -ErrorAction SilentlyContinue }
         }
         foreach ($folder in $work, $shared) { if ($folder) { Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue } }
     }
@@ -310,15 +322,21 @@ Describe 'Scripts' -Tag 'Elevated' {
         BeforeAll {
             Set-ServedConfig 'first'
             Start-ConfigServer
+            #A leftover of version 1, or of another program. The service must get its own token instead.
+            [Environment]::SetEnvironmentVariable('INFLUX_TOKEN', 'machine-wide', 'Machine')
             $script:before = @(Get-Snapshot)
             $script:install = Invoke-Installer
             $script:unrelated = Join-Path $installDir 'unrelated.txt'
             [IO.File]::WriteAllText($unrelated, 'Not from the installer')
         }
+        AfterAll { [Environment]::SetEnvironmentVariable('INFLUX_TOKEN', $null, 'Machine') }
 
-        It 'succeeds without any questions, and warns about http' {
+        It 'succeeds without any questions, and warns about http and a machine-wide token' {
             $install.ExitCode | Should -Be 0
-            $install.Output | Should -Match 'unencrypted'
+            #PowerShell breaks long warnings into lines, also inside words
+            $warnings = $install.Output -replace '\s'
+            $warnings | Should -Match 'unencrypted'
+            $warnings | Should -Match 'variableINFLUX_TOKENisset'
         }
 
         It 'runs Telegraf with the config and the token' {
@@ -527,7 +545,16 @@ Describe 'Scripts' -Tag 'Elevated' {
             $events = foreach ($log in $logs)
             {
                 #As XML, which has everything that is in an event
-                Get-WinEvent -FilterHashtable @{ LogName = $log; StartTime = $started } -ErrorAction SilentlyContinue | ForEach-Object { $_.ToXml() }
+                Get-WinEvent -FilterHashtable @{ LogName = $log; StartTime = $started } -ErrorAction SilentlyContinue | ForEach-Object {
+                    $xml = $_.ToXml()
+                    #These have the values passed to cmdlets. The tests pass the token around themselves, so only the scripts count.
+                    if ($_.Id -notin 800, 4103 -or $xml -match 'Host ?Application ?= ?[^\n]*(Install-TelegrafAutoRefresh|Update-TelegrafConfig)\.ps1') { $xml }
+                }
+            }
+            #Shows that the values passed to cmdlets were logged, for both scripts
+            foreach ($name in 'Install-TelegrafAutoRefresh', 'Update-TelegrafConfig')
+            {
+                @($events -match "<EventID>4103</EventID>[\s\S]*ParameterBinding[\s\S]*$name\.ps1").Count | Should -BeGreaterThan 0 -Because "$name should be logged"
             }
             $places = @{
                 'event logs'      = @{ Text = $events -join "`n"; Known = 'The config was updated' }
@@ -559,6 +586,18 @@ Describe 'Scripts' -Tag 'Elevated' {
             (Invoke-Installer).ExitCode | Should -Be 0
             (Invoke-Script (Join-Path $package 'Uninstall-TelegrafAutoRefresh.ps1')).ExitCode | Should -Be 0
             Compare-Snapshot $before | Should -BeNullOrEmpty
+        }
+
+        It 'is removed even if a Command Prompt is open in its folder, which only leaves the empty folder' {
+            (Invoke-Installer).ExitCode | Should -Be 0
+            #Any program will do, as long as it runs in that folder
+            $window = Start-Process "$env:SystemRoot\System32\ping.exe" '-n 300 127.0.0.1' -WorkingDirectory $installDir -WindowStyle Hidden -PassThru
+            try { $run = Invoke-Script (Join-Path $package 'Uninstall-TelegrafAutoRefresh.ps1') }
+            finally { $window.Kill(); $window.WaitForExit() }
+            $run.ExitCode | Should -Be 0
+            $run.Output | Should -Match 'is empty, but could not be deleted'
+            Compare-Snapshot $before | Should -Be '=> program folder Telegraf'
+            Remove-Item -LiteralPath $installDir
         }
     }
 }

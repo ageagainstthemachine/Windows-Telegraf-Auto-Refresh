@@ -38,6 +38,7 @@ BeforeAll {
             })
         $shell = [PowerShell]::Create().AddScript({
                 param ($server)
+                $ErrorActionPreference = 'Stop'
                 while ($true)
                 {
                     #Fails, and so ends this, when the listener is stopped
@@ -332,6 +333,15 @@ Describe 'Invoke-Refresh' {
         Should -Invoke Get-RemoteConfig -Times 1 -Exactly -ParameterFilter { $Url -eq 'https://influxdb.example.com/api/v2/telegrafs/0123456789abcdef' -and $Token -eq $script:token }
         Should -Invoke Restart-Telegraf -Times 1 -Exactly -ParameterFilter { $Name -eq 'telegraf' }
         Should -Invoke Write-RefreshEvent -Times 1 -Exactly -ParameterFilter { $ExitCode -eq 0 }
+    }
+
+    It 'reads a server name with letters from other languages correctly' {
+        #Not typed here, because Windows PowerShell would misread it in this file, too
+        $address = "https://b$([char] 0xFC)cher.example/api/v2/telegrafs/0123456789abcdef"
+        #The same way as the installer writes it
+        [IO.File]::WriteAllText((Join-Path $root 'settings.json'), (ConvertTo-Json @{ configUrl = $address; serviceName = 'telegraf' }))
+        Invoke-Refresh $root | Should -Be 0
+        Should -Invoke Get-RemoteConfig -Times 1 -Exactly -ParameterFilter { $Url -ceq $address }
     }
 
     It 'sees a difference in line endings only' {
