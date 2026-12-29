@@ -1,0 +1,8 @@
+* text=auto
+*.ps1 text eol=crlf
+*.psd1 text eol=crlf
+# Batch files must have Windows line endings, or cmd.exe can misread them
+*.cmd text eol=crlf
+*.yml text eol=lf
+*.exe binary
+*.zip binary
