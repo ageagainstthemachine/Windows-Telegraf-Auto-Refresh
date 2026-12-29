@@ -309,16 +309,12 @@ Describe 'Batch scripts' -Tag 'Elevated' {
         #v1.0.0 acceptance criterion 2
         It 'has a scheduled task that starts the restart script' {
             $before = Get-ServicePid
-            $started = (Get-Date).AddSeconds(-2)
             Get-RestartTask | Start-ScheduledTask
-            $finished = Wait-Until -Seconds 120 {
-                $info = Get-RestartTask | Get-ScheduledTaskInfo
-                #267009 means that the task is still running
-                (Get-RestartTask).State -ne 'Running' -and $info.LastRunTime -gt $started -and $info.LastTaskResult -ne 267009
-            }
-            $finished | Should -BeTrue
+            #Not judged by the task's LastRunTime, which Server 2022 can report as earlier than it was
+            $restarted = Wait-Until -Seconds 120 { (Get-ServicePid) -notin 0, $before }
+            $restarted | Should -BeTrue -Because "the task should restart Telegraf (last result: $((Get-RestartTask | Get-ScheduledTaskInfo).LastTaskResult))"
+            Wait-Until { (Get-RestartTask).State -ne 'Running' } | Should -BeTrue
             (Get-RestartTask | Get-ScheduledTaskInfo).LastTaskResult | Should -Be 0
-            Get-ServicePid | Should -Not -Be $before
             Test-Collecting | Should -BeTrue
         }
 
