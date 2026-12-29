@@ -490,8 +490,7 @@ Describe 'Batch scripts' -Tag 'Elevated' {
 
     Context 'A Telegraf that was installed in another way' {
         BeforeEach { Reset-Machine; Start-ConfigServer }
-        AfterEach
-        {
+        AfterEach {
             Stop-ConfigServer
             Reset-Machine
             Remove-Item 'C:\Program Files\InfluxData' -Recurse -Force -ErrorAction SilentlyContinue
