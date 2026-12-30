@@ -32,6 +32,44 @@ function Wait-Until([scriptblock] $Condition, [int] $Seconds = 30)
     return $true
 }
 
+#Waits for a refresh that was started by hand, or an installer, so that it isn't cut off halfway. No other can start until
+#the lock is closed. Returns nothing if there can't be one, such as when the folder is missing.
+function Open-RefreshLock([string] $Path, [int] $Seconds = 600)
+{
+    $limit = (Get-Date).AddSeconds($Seconds)
+    $waiting = $false
+    while ($true)
+    {
+        try { return [IO.File]::Create($Path, 1, [IO.FileOptions]::DeleteOnClose) }
+        catch
+        {
+            #32 is "in use by another process", and 5 is "access denied", which Windows also says while the other one is just
+            #removing the file
+            $reason = $_.Exception.GetBaseException().HResult -band 0xFFFF
+            if ($reason -notin 5, 32) { return }
+            if ((Get-Date) -gt $limit)
+            {
+                if ($reason -eq 32) { throw 'A refresh or an installation is still running. Wait until it is done, then run this again.' }
+                return
+            }
+            if (-not $waiting) { Write-Host 'Waiting for a refresh or an installation that is still running...' }
+            $waiting = $true
+            Start-Sleep -Milliseconds 500
+        }
+    }
+}
+
+function Remove-RefreshTask
+{
+    $task = Get-ScheduledTask -TaskPath '\' -TaskName $taskName -ErrorAction SilentlyContinue
+    if (-not $task) { return }
+    Write-Host 'Removing the scheduled task...'
+    #These commands don't follow $ErrorActionPreference when this script is started from an open PowerShell window
+    $task | Stop-ScheduledTask -ErrorAction Stop
+    if (-not (Wait-Until { (Get-ScheduledTask -TaskPath '\' -TaskName $taskName).State -ne 'Running' })) { throw 'The scheduled task does not stop.' }
+    $task | Unregister-ScheduledTask -Confirm:$false -ErrorAction Stop
+}
+
 #Waits, because Telegraf's files can stay in use for a moment after it has stopped
 function Remove-InstalledFile([string] $Path)
 {
@@ -57,6 +95,7 @@ function Remove-EmptyFolder([string] $Path)
     }
 }
 
+$lock = $null
 try
 {
     $user = [Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -85,14 +124,11 @@ try
     }
 
     #The task goes first, so that a refresh can't start Telegraf again
-    if ($task)
-    {
-        Write-Host 'Removing the scheduled task...'
-        #These commands don't follow $ErrorActionPreference when this script is started from an open PowerShell window
-        $task | Stop-ScheduledTask -ErrorAction Stop
-        if (-not (Wait-Until { (Get-ScheduledTask -TaskPath '\' -TaskName $taskName).State -ne 'Running' })) { throw 'The scheduled task does not stop.' }
-        $task | Unregister-ScheduledTask -Confirm:$false -ErrorAction Stop
-    }
+    Remove-RefreshTask
+    if ($installed) { $lock = Open-RefreshLock (Join-Path $configDir 'refresh.lock') }
+    #An installer can have added these in the meantime
+    Remove-RefreshTask
+    $service = Get-Service $serviceName -ErrorAction SilentlyContinue
 
     #The token is in the registry key of the service, and goes with it
     if ($service)
@@ -126,6 +162,8 @@ try
     if ($installed)
     {
         Write-Host 'Removing the installed files...'
+        #The lock is one of them. Without the service, a refresh does nothing.
+        if ($lock) { $lock.Close() }
         #Most of these are only there if a refresh or a change was interrupted, or a config was rejected
         foreach ($name in 'telegraf.conf', 'telegraf.previous.conf', 'telegraf.new.conf', 'telegraf.rejected.conf', 'telegraf.rejected.json',
             'telegraf.unproven', 'telegraf.partial', 'telegraf.previous.exe', 'refresh.lock')
@@ -151,4 +189,8 @@ catch
     Write-Host "ERROR: $($_.Exception.GetBaseException().Message)" -ForegroundColor Red
     exit 1
 }
-finally { $env:PSModulePath = $modulePath }
+finally
+{
+    if ($lock) { $lock.Close() }
+    $env:PSModulePath = $modulePath
+}

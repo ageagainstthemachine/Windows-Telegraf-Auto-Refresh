@@ -192,7 +192,17 @@ function Move-File([string] $Path, [string] $Target)
     #[IO.File]::Replace takes two steps, and a power cut between them would leave no file at all. This part of .NET uses
     #the one Windows function that takes a single step.
     Add-Type -AssemblyName Microsoft.VisualBasic
-    [Microsoft.VisualBasic.FileIO.FileSystem]::MoveFile($Path, $Target, $true)
+    for ($try = 1; $true; $try++)
+    {
+        try { return [Microsoft.VisualBasic.FileIO.FileSystem]::MoveFile($Path, $Target, $true) }
+        catch
+        {
+            #Another program, such as a backup or a virus scanner, can have one of the files open for a moment. Windows then
+            #says 5, "access denied", for the target, and 32, "in use by another process", for the other one.
+            if (($_.Exception.GetBaseException().HResult -band 0xFFFF) -notin 5, 32 -or $try -gt 10) { throw }
+            Start-Sleep -Milliseconds 500
+        }
+    }
 }
 
 #Writes the whole content to the disk under another name first, so that a power cut can't leave half a file
@@ -346,9 +356,12 @@ function Get-Rejection([hashtable] $Paths, [byte[]] $Config)
 function Set-NewConfig([hashtable] $Paths, [byte[]] $Config)
 {
     Remove-ConfigFile $Paths.Reason, $Paths.Rejected
-    if (-not [IO.File]::Exists($Paths.Current)) { Remove-ConfigFile $Paths.Previous }
-    #The installer can get here while the service is disabled and the current config isn't proven. Then the previous one stays.
-    elseif (-not [IO.File]::Exists($Paths.Unproven)) { Write-ConfigFile $Paths.Previous ([IO.File]::ReadAllBytes($Paths.Current)) }
+    #The previous config stays if there is nothing better: if the current one is missing, or isn't proven. The installer can
+    #get here with one that isn't, while the service is disabled.
+    if ([IO.File]::Exists($Paths.Current) -and -not [IO.File]::Exists($Paths.Unproven))
+    {
+        Write-ConfigFile $Paths.Previous ([IO.File]::ReadAllBytes($Paths.Current))
+    }
     Write-ConfigFile $Paths.Unproven ([Text.Encoding]::ASCII.GetBytes((Get-ContentHash $Config)))
     Write-ConfigFile $Paths.Current $Config
 }

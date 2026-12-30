@@ -318,6 +318,39 @@ Describe 'Write-ConfigFile' {
         $null = Get-Failure { Write-ConfigFile $path (ConvertTo-Byte 'new') }
         [IO.File]::ReadAllText($path) | Should -BeExactly 'old'
     }
+
+    Context 'if another program has the <Name> open' -ForEach @(@{ Name = 'old file'; File = 'telegraf.conf' }, @{ Name = 'new file'; File = 'telegraf.partial' }) {
+        BeforeEach {
+            $script:locked = (New-Item -ItemType Directory (Join-Path $TestDrive ([guid]::NewGuid()))).FullName
+            $script:path = Join-Path $locked 'telegraf.conf'
+            [IO.File]::WriteAllText($path, 'old')
+            [IO.File]::WriteAllText((Join-Path $locked 'telegraf.partial'), 'new')
+            $script:handle = [IO.File]::Open((Join-Path $locked $File), 'Open', 'Read', 'Read')
+            $script:sleeps = 0
+        }
+        AfterEach { $handle.Close() }
+
+        It 'waits until it is closed' {
+            Mock Start-Sleep { $script:sleeps++; if ($script:sleeps -eq 3) { $script:handle.Close() } }
+            Move-File (Join-Path $locked 'telegraf.partial') $path
+            [IO.File]::ReadAllText($path) | Should -BeExactly 'new'
+            $sleeps | Should -Be 3
+        }
+
+        It 'gives up after a few seconds, and keeps the old file' {
+            Mock Start-Sleep { $script:sleeps += $Milliseconds / 1000 }
+            $null = Get-Failure { Move-File (Join-Path $locked 'telegraf.partial') $path }
+            $sleeps | Should -Be 5
+            $handle.Close()
+            [IO.File]::ReadAllText($path) | Should -BeExactly 'old'
+        }
+    }
+
+    It 'does not wait for a file that is missing' {
+        Mock Start-Sleep {}
+        $null = Get-Failure { Move-File (Join-Path $TestDrive 'missing') (Join-Path $TestDrive 'target') }
+        Should -Invoke Start-Sleep -Times 0 -Exactly
+    }
 }
 
 Describe 'Start-Telegraf and Stop-Telegraf' {
@@ -528,6 +561,15 @@ Describe 'Invoke-Refresh' {
         Remove-Item $paths.Current
         Invoke-Refresh $root | Should -Be 0
         Get-Text $paths.Current | Should -BeExactly $served
+    }
+
+    It 'goes back to the previous config also if the current one was missing' {
+        Remove-Item $paths.Current
+        [IO.File]::WriteAllText($paths.Previous, 'older')
+        $script:unusable = @($served)
+        Invoke-Refresh $root | Should -Be 4
+        Get-Text $paths.Current | Should -BeExactly 'older'
+        $state | Should -Be 'Running'
     }
 
     It 'leaves Telegraf and its config alone if <Name>' -TestCases @(

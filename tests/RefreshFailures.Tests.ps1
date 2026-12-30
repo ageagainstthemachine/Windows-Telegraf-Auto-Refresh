@@ -155,4 +155,19 @@ Describe 'Refresh, when something goes wrong' -Tag 'Elevated' {
         (Invoke-InstalledRefresh).ExitCode | Should -Be 0
         Assert-Running 'third'
     }
+
+    It 'is not cut off by the uninstaller' {
+        Set-ServedConfig 'fourth'
+        $process = Start-Process $powershell "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$refresh`"" -WindowStyle Hidden -PassThru
+        $null = $process.Handle
+        Wait-Until -Seconds 60 { Test-Path $unproven } | Should -BeTrue
+        $run = Invoke-Script (Join-Path $package 'Uninstall-TelegrafAutoRefresh.ps1')
+        $run.ExitCode | Should -Be 0
+        $run.Output | Should -Match 'Waiting for a refresh'
+        $process.WaitForExit(10000) | Should -BeTrue
+        #It could watch Telegraf for the whole minute
+        $process.ExitCode | Should -Be 0
+        $installDir | Should -Not -Exist
+        Get-ServiceInfo | Should -BeNullOrEmpty
+    }
 }

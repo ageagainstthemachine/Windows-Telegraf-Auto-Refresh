@@ -190,10 +190,10 @@ function Use-LockedFile([string] $Path, [string] $Share, [scriptblock] $Script)
 #Everything an installation could add to or remove from the system
 function Get-Snapshot
 {
-    #Windows itself adds services with random names: for each user who signs in, and for Defender updates
-    $random = '_[0-9a-f]{4,}$|^MpKsl'
-    Get-CimInstance Win32_Service | Where-Object { $_.Name -notmatch $random } | ForEach-Object { "service $($_.Name)" }
-    Get-ChildItem HKLM:\SYSTEM\CurrentControlSet\Services -Name | Where-Object { $_ -notmatch $random } | ForEach-Object { "service key $_" }
+    #Windows itself adds and removes services: for each user who signs in, and drivers that Defender only needs for a moment
+    $temporary = '_[0-9a-f]{4,}$|^MpKsl|^KslD$'
+    Get-CimInstance Win32_Service | Where-Object { $_.Name -notmatch $temporary } | ForEach-Object { "service $($_.Name)" }
+    Get-ChildItem HKLM:\SYSTEM\CurrentControlSet\Services -Name | Where-Object { $_ -notmatch $temporary } | ForEach-Object { "service key $_" }
     Get-ChildItem HKLM:\SYSTEM\CurrentControlSet\Services\EventLog\Application -Name | ForEach-Object { "event source $_" }
     #Windows' own tasks are in subfolders, and change by themselves
     Get-ScheduledTask -TaskPath '\' -ErrorAction SilentlyContinue | ForEach-Object { "task $($_.TaskName)" }

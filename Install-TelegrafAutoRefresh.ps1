@@ -185,14 +185,14 @@ function Assert-NotInstalled
     }
     #An existing folder could be open to other users, or hold files that telegraf.exe would load
     if (Test-Path -LiteralPath $installDir) { throw "$installDir already exists. Rename or delete it first." }
-    if ([Environment]::GetEnvironmentVariable('INFLUX_TOKEN', 'Machine'))
-    {
-        Write-Warning 'The machine-wide variable INFLUX_TOKEN is set, and every user of this computer can read it. This installation doesn''t need it.'
-    }
 }
 
 function New-Installation
 {
+    if ([Environment]::GetEnvironmentVariable('INFLUX_TOKEN', 'Machine'))
+    {
+        Write-Warning 'The machine-wide variable INFLUX_TOKEN is set, and every user of this computer can read it. This installation doesn''t need it.'
+    }
     if (-not $ConfigUrl) { $ConfigUrl = Read-Host 'Address of the config, such as https://influxdb.example.com:8086/api/v2/telegrafs/0123456789abcdef' }
     $url = Assert-ConfigUrl $ConfigUrl
     if ($url -like 'http:*') { Write-Warning $httpWarning }
@@ -202,6 +202,11 @@ function New-Installation
     $bytes = Get-RemoteConfig $url $token
     Assert-Plugin $bytes
 
+    #Again, because another installer can have finished while this one was waiting for the answers. This must stay outside
+    #the "try", so that this one never removes what the other one has installed.
+    Assert-NotInstalled
+    $lock = $null
+    $done = $false
     try
     {
         #Telegraf can only check a file, so this makes the folders now, and removes them again if the config isn't valid.
@@ -210,6 +215,8 @@ function New-Installation
         New-RestrictedFolder $installDir -UsersCanRead
         Write-SettingsFile $url
         New-RestrictedFolder $configDir
+        #Makes an uninstaller that is started now wait until this is done
+        $lock = Open-RefreshLock (Get-ConfigPath $installDir).Lock
         Write-ConfigFile $config $bytes
         Assert-ConfigLoad $source $config
 
@@ -235,23 +242,28 @@ function New-Installation
         $script:step = 'creating the scheduled task'
         $minutes = if ($RefreshMinutes) { $RefreshMinutes } else { 60 }
         Register-RefreshTask $minutes
+        $done = $true
     }
-    catch
+    #Not in a "catch", which Ctrl+C skips
+    finally
     {
-        #Nothing of ours was here before, so the uninstaller removes exactly what this has added
-        Write-Host "It failed while $step. Removing what was installed so far..."
-        & (Join-Path $PSScriptRoot 'Uninstall-TelegrafAutoRefresh.ps1')
-        $removed = $LASTEXITCODE -eq 0
-        #Without the settings, the uninstaller leaves the folders alone. These only delete what is empty.
-        try
+        if ($lock) { $lock.Close() }
+        if (-not $done)
         {
-            Remove-ConfigFile "$installDir\telegraf.partial"
-            foreach ($folder in $configDir, $installDir) { if ([IO.Directory]::Exists($folder)) { [IO.Directory]::Delete($folder) } }
+            #Nothing of ours was here before, so the uninstaller removes exactly what this has added
+            Write-Host "It failed while $step. Removing what was installed so far..."
+            $script:outcome = "Not everything could be removed. See above for what is left, and look in $installDir. Run Uninstall-TelegrafAutoRefresh.ps1 to remove it, then try again."
+            try
+            {
+                & (Join-Path $PSScriptRoot 'Uninstall-TelegrafAutoRefresh.ps1')
+                $removed = $LASTEXITCODE -eq 0
+                #Without the settings, the uninstaller leaves the folders alone. These only delete what is empty.
+                if ([IO.Directory]::Exists($installDir)) { Remove-ConfigFile "$installDir\telegraf.partial" }
+                foreach ($folder in $configDir, $installDir) { if ([IO.Directory]::Exists($folder)) { [IO.Directory]::Delete($folder) } }
+                if ($removed) { $script:outcome = 'Nothing was installed.' }
+            }
+            catch { Write-Host $_.Exception.GetBaseException().Message -ForegroundColor Red }
         }
-        catch { $removed = $false }
-        $script:outcome = if ($removed) { 'Nothing was installed.' }
-        else { "Not everything could be removed. See above for what is left, and look in $installDir. Run Uninstall-TelegrafAutoRefresh.ps1 to remove it, then try again." }
-        throw
     }
     Write-Host "Done. Telegraf is running, and its config is refreshed every $minutes minutes."
 }
@@ -263,6 +275,7 @@ function Edit-Installation
     $oldTelegraf = Join-Path $configDir 'telegraf.previous.exe'
     $undo = New-Object Collections.Stack
     $keep = $false
+    $done = $false
     Write-Host "Changing the installation in $installDir..."
     #No refresh can run until this is done
     $lock = Open-RefreshLock $paths.Lock
@@ -406,9 +419,12 @@ function Edit-Installation
             #For a disabled service this stays, so that the first refresh after it is enabled watches the new config
             Remove-ConfigFile $paths.Unproven
         }
+        $done = $true
     }
-    catch
+    #Not in a "catch", which Ctrl+C skips
+    finally
     {
+        if ($done) { $undo.Clear() }
         if ($undo.Count) { Write-Host "It failed while $step. Putting everything back..." }
         while ($undo.Count)
         {
@@ -421,10 +437,7 @@ function Edit-Installation
                 $script:outcome = 'Not everything could be put back. Run this again with the settings you want, or uninstall and install again.'
             }
         }
-        throw
-    }
-    finally
-    {
+
         $leftovers = $paths.New, $paths.Partial, "$installDir\telegraf.partial"
         if (-not $keep) { $leftovers += $oldTelegraf }
         try { Remove-ConfigFile $leftovers }
@@ -441,6 +454,7 @@ $step = ''
 $outcome = 'Nothing was changed.'
 $token = ''
 $oldToken = ''
+$ended = $false
 try
 {
     #Everything is checked first, so that a mistake changes nothing
@@ -459,6 +473,7 @@ try
 
     if (Test-Installation) { Edit-Installation } else { New-Installation }
     if ($TokenFile) { Write-Host "Delete $TokenFile now, or keep it somewhere safe. It is no longer needed here." }
+    $ended = $true
     exit 0
 }
 catch
@@ -468,6 +483,12 @@ catch
     foreach ($secret in $token, $oldToken) { if ($secret) { $message = $message.Replace($secret, '(token)') } }
     if ($step) { $message = "It failed while $step.`n$message" }
     Write-Host "ERROR: $message`n$outcome" -ForegroundColor Red
+    $ended = $true
     exit 1
 }
-finally { $env:PSModulePath = $modulePath }
+finally
+{
+    #Ctrl+C
+    if (-not $ended) { Write-Host "It was interrupted.`n$outcome" -ForegroundColor Red }
+    $env:PSModulePath = $modulePath
+}
