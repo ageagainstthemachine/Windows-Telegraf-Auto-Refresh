@@ -103,7 +103,7 @@ function Get-RemoteConfig([string] $Url, [string] $Token, [int] $MaxBytes = 5MB,
             $hint = switch ($status)
             {
                 401 { ' The token is wrong, or may not read this config.' }
-                404 { ' There is no config at this address, or the token may not read it.' }
+                404 { ' There is no config at this address.' }
             }
             "The server answered with status $status.$hint"
         }

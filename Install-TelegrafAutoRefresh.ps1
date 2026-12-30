@@ -89,7 +89,7 @@ function Read-Token
     if ($TokenFile) { $text = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $TokenFile).ProviderPath) }
     else
     {
-        $secret = Read-Host 'InfluxDB token (it is not shown while you type or paste it)' -AsSecureString
+        $secret = Read-Host 'InfluxDB token (it stays hidden while you type or paste it)' -AsSecureString
         $text = (New-Object Management.Automation.PSCredential 'token', $secret).GetNetworkCredential().Password
     }
     $text = $text.Trim()

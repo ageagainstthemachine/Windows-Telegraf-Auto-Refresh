@@ -15,6 +15,7 @@ The start of version 2. It is not finished, and has no release yet.
     If Telegraf doesn't keep running on a new configuration, it goes back to the previous one. It also starts a stopped Telegraf, and finishes an update that was interrupted.
   - `Uninstall-TelegrafAutoRefresh.ps1` removes everything the installer added, and nothing else. It doesn't matter if parts are already missing.
   - `Install.cmd` and `Uninstall.cmd` start these with a double-click.
+- New documentation: a step-by-step guide for beginners, and pages about settings, unattended installation, security, troubleshooting and uninstalling. It is also in the zip file.
 
 ### Changed
 

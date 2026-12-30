@@ -26,6 +26,11 @@ jobs:
       - name: Check that a release can be built
         shell: pwsh
         run: ./build/Build-Release.ps1
+      - name: Check the links between the pages
+        shell: pwsh
+        run: |
+          ./build/Test-DocLinks.ps1
+          ./build/Test-DocLinks.ps1 -Path (Get-Item dist/*.zip).FullName
 
   test:
     name: ${{ matrix.suite }} tests (${{ matrix.os }}, Telegraf ${{ matrix.telegraf }})
