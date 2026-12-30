@@ -1,6 +1,6 @@
 # Specification
 
-Status: **approved** (2026-12-29)
+Status: **approved** (2026-12-29, R5 changed 2026-12-30)
 
 ## Summary
 
@@ -74,7 +74,7 @@ Nothing else in the batch scripts changes. They keep `--service install`, becaus
 | R2 | If the config is unchanged, doesn't restart Telegraf. |
 | R3 | Rejects a config that fails `telegraf config check`, or that has no inputs or no outputs. |
 | R4 | Keeps the previous config. If Telegraf doesn't start and stay running on the new one, restores the previous config and starts Telegraf again. |
-| R5 | Doesn't retry a rejected config until it changes on the server, or the refresh is run with `-Force`. |
+| R5 | Doesn't retry a rejected config until it changes on the server, or the refresh is run with `-Force`. A config that was rolled back (R4) is also tried again after 24 hours, because the cause may have been temporary. |
 | R6 | If the download fails, leaves Telegraf and its config alone. |
 | R7 | If Telegraf is stopped, starts it. If its service is disabled, leaves it alone. |
 | R8 | Writes changes, rejections and failures to the Windows Application event log, never including the token or the config's contents. |
