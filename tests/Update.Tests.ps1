@@ -171,7 +171,7 @@ Describe 'Get-RemoteConfig' {
         #A new byte every 50 ms, so it is the total time that has to stop this
         $server = Start-RawServer (Get-Answer '200 OK' (New-Object byte[] 2000)) -PauseBetweenBytes 50
         $clock = [Diagnostics.Stopwatch]::StartNew()
-        (Get-Failure { Get-RemoteConfig $server.Url $token -Seconds 8 }).Data['ExitCode'] | Should -Be 2
+        (Get-Failure { Get-RemoteConfig $server.Url $token -Seconds 3 }).Data['ExitCode'] | Should -Be 2
         $clock.Elapsed.TotalSeconds | Should -BeLessThan 20
     }
 
@@ -299,21 +299,186 @@ Describe 'Open-RefreshLock' {
     }
 }
 
+Describe 'Write-ConfigFile' {
+    It 'writes a new file, and replaces an existing one, without leaving anything else' {
+        $folder = (New-Item -ItemType Directory (Join-Path $TestDrive 'write')).FullName
+        $path = Join-Path $folder 'telegraf.conf'
+        foreach ($text in 'first', 'second', '')
+        {
+            Write-ConfigFile $path (ConvertTo-Byte $text)
+            [IO.File]::ReadAllText($path) | Should -BeExactly $text
+            @(Get-ChildItem $folder).Count | Should -Be 1
+        }
+    }
+
+    It 'keeps the old file until the new one is complete' {
+        $path = Join-Path (New-Item -ItemType Directory (Join-Path $TestDrive 'keep')).FullName 'telegraf.conf'
+        Write-ConfigFile $path (ConvertTo-Byte 'old')
+        Mock Move-File { throw 'Power cut.' }
+        $null = Get-Failure { Write-ConfigFile $path (ConvertTo-Byte 'new') }
+        [IO.File]::ReadAllText($path) | Should -BeExactly 'old'
+    }
+}
+
+Describe 'Start-Telegraf and Stop-Telegraf' {
+    BeforeEach {
+        $script:calls = @()
+        $script:slept = 0
+        #What Windows says about the service after so many seconds
+        $script:timeline = { 'Running', 100 }
+        $script:service = New-Object PSObject -Property @{ Status = 'Stopped' }
+        $service | Add-Member ScriptMethod Start { $script:calls += 'start' }
+        $service | Add-Member ScriptMethod Stop { $script:calls += 'stop' }
+        $service | Add-Member ScriptMethod WaitForStatus { param ($Status, $Time) $script:calls += "wait for $Status, $($Time.TotalSeconds) s" }
+        $service | Add-Member ScriptMethod Dispose {}
+        Mock Get-Service { $script:service }
+        Mock Start-Sleep { $script:slept += $Seconds }
+        Mock Get-TelegrafState { $now = & $script:timeline; New-Object PSObject -Property @{ State = $now[0]; ProcessId = $now[1] } }
+    }
+
+    It 'watches Telegraf for 60 seconds' {
+        Start-Telegraf 'telegraf'
+        $slept | Should -Be 60
+        $calls | Should -Be 'start'
+    }
+
+    It 'fails as soon as Telegraf stops, also in the last second' -TestCases @(@{ Second = 0 }, @{ Second = 16 }, @{ Second = 60 }) {
+        param ($Second)
+        $script:second = $Second
+        $script:timeline = { if ($script:slept -lt $script:second) { 'Running', 100 } else { 'Stopped', 0 } }
+        (Get-Failure { Start-Telegraf 'telegraf' }).Data['ExitCode'] | Should -Be 5
+        $slept | Should -Be $Second
+    }
+
+    It 'fails if Windows has started Telegraf again in the meantime' {
+        $script:timeline = { if ($script:slept -lt 20) { 'Running', 100 } else { 'Running', 200 } }
+        (Get-Failure { Start-Telegraf 'telegraf' }).Data['ExitCode'] | Should -Be 5
+        $slept | Should -Be 20
+    }
+
+    It 'does not count the time that Telegraf takes to start' {
+        $script:timeline = { if ($script:slept -lt 5) { 'Start Pending', 100 } else { 'Running', 100 } }
+        Start-Telegraf 'telegraf'
+        $slept | Should -Be 65
+    }
+
+    It 'fails if Windows cannot start Telegraf' {
+        $service | Add-Member ScriptMethod Start { throw 'Not possible.' } -Force
+        (Get-Failure { Start-Telegraf 'telegraf' }).Data['ExitCode'] | Should -Be 5
+    }
+
+    It 'stops a service that is <Status>' -TestCases @(
+        @{ Status = 'Running'; Calls = 'stop', 'wait for Stopped, 120 s' }
+        @{ Status = 'StopPending'; Calls = , 'wait for Stopped, 120 s' }
+        @{ Status = 'Stopped'; Calls = , 'wait for Stopped, 120 s' }
+    ) {
+        param ($Status, $Calls)
+        $service.Status = $Status
+        Stop-Telegraf 'telegraf'
+        $script:calls | Should -Be $Calls
+    }
+}
+
+Describe 'Get-Rejection' {
+    BeforeEach {
+        $script:paths = Get-ConfigPath (Join-Path $TestDrive ([guid]::NewGuid()))
+        $null = New-Item -ItemType Directory (Split-Path $paths.Current)
+        $script:config = ConvertTo-Byte $good
+
+        function Set-RejectionTime([DateTime] $Time)
+        {
+            $reason = [IO.File]::ReadAllText($paths.Reason) | ConvertFrom-Json
+            $reason.time = $Time.ToString('o')
+            [IO.File]::WriteAllText($paths.Reason, (ConvertTo-Json $reason))
+        }
+    }
+
+    It 'remembers a config with exit code <Code> that was rejected <Hours> hours ago: <Remembered>' -TestCases @(
+        @{ Code = 3; Hours = 0; Remembered = $true }
+        @{ Code = 3; Hours = 1000; Remembered = $true }
+        @{ Code = 3; Hours = -1000; Remembered = $true }
+        @{ Code = 4; Hours = 0; Remembered = $true }
+        @{ Code = 4; Hours = 23.9; Remembered = $true }
+        @{ Code = 4; Hours = 24.1; Remembered = $false }
+        #The clock was set back
+        @{ Code = 4; Hours = -1; Remembered = $false }
+    ) {
+        param ($Code, $Hours, $Remembered)
+        Save-Rejection $paths $config $Code
+        if ($Hours) { Set-RejectionTime ([DateTime]::UtcNow.AddHours(-$Hours)) }
+        $rejection = Get-Rejection $paths $config
+        [bool] $rejection | Should -Be $Remembered
+        if ($Remembered) { $rejection.exitCode | Should -Be $Code }
+    }
+
+    It 'does not mistake another config for the rejected one' {
+        Save-Rejection $paths $config 3
+        Get-Rejection $paths (ConvertTo-Byte "$good ") | Should -BeNullOrEmpty
+    }
+
+    It 'tries the config again if the record is <Name>' -TestCases @(
+        @{ Name = 'missing'; Text = $null }
+        @{ Name = 'empty'; Text = '' }
+        @{ Name = 'damaged'; Text = '{ "hash": ' }
+        @{ Name = 'something else'; Text = '[1, 2]' }
+        @{ Name = 'without a time'; Text = '{ "hash": "HASH", "exitCode": 3 }' }
+        @{ Name = 'without a known reason'; Text = '{ "hash": "HASH", "exitCode": 0, "time": "2020-01-01T00:00:00Z" }' }
+    ) {
+        param ($Text)
+        Save-Rejection $paths $config 3
+        if ($null -eq $Text) { [IO.File]::Delete($paths.Reason) }
+        else { [IO.File]::WriteAllText($paths.Reason, $Text.Replace('HASH', (Get-ContentHash $config))) }
+        Get-Rejection $paths $config | Should -BeNullOrEmpty
+    }
+}
+
 Describe 'Invoke-Refresh' {
+    BeforeAll {
+        #The things that change something. The tests below can "kill" the refresh just before any of them.
+        $script:realMove = ${function:Move-File}
+        $script:realRemove = ${function:Remove-ConfigFile}
+        function Step-Refresh
+        {
+            if ($script:killed) { throw 'Killed.' }
+            $script:steps++
+            if ($script:steps -eq $script:killAt) { $script:killed = $true; throw 'Killed.' }
+        }
+
+        function Get-Text([string] $Path) { if ([IO.File]::Exists($Path)) { [IO.File]::ReadAllText($Path) } }
+    }
+
     BeforeEach {
         $script:root = (New-Item -ItemType Directory (Join-Path $TestDrive ([guid]::NewGuid()))).FullName
         $script:folder = (New-Item -ItemType Directory (Join-Path $root 'config')).FullName
-        $script:current = Join-Path $folder 'telegraf.conf'
-        $script:previous = Join-Path $folder 'telegraf.previous.conf'
+        $script:paths = Get-ConfigPath $root
         [IO.File]::WriteAllText((Join-Path $root 'settings.json'), '{ "configUrl": "https://influxdb.example.com/api/v2/telegrafs/0123456789abcdef", "serviceName": "telegraf" }')
-        [IO.File]::WriteAllText($current, $good)
+        [IO.File]::WriteAllText($paths.Current, $good)
         $script:served = "$good#changed`r`n"
+        $script:serverDown = $false
+
+        #A Telegraf that runs on any config except the ones in $unusable
+        $script:state = 'Running'
+        $script:startMode = 'Auto'
+        $script:unusable = @()
+        $script:starts = @()
+        $script:steps = 0
+        $script:killAt = 0
+        $script:killed = $false
+        Mock Get-TelegrafState { New-Object PSObject -Property @{ State = $script:state; StartMode = $script:startMode; ProcessId = 100 } }
+        Mock Stop-Telegraf { Step-Refresh; $script:state = 'Stopped' }
+        Mock Start-Telegraf {
+            Step-Refresh
+            $config = [IO.File]::ReadAllText($script:paths.Current)
+            $script:starts += $config
+            if ($config -cin $script:unusable) { throw (New-Failure 5 'Telegraf stopped again.') }
+            $script:state = 'Running'
+        }
+        Mock Move-File { Step-Refresh; & $script:realMove $Path $Target }
+        Mock Remove-ConfigFile { foreach ($file in $Path) { Step-Refresh; & $script:realRemove $file } }
 
         Mock Get-ServiceToken { $script:token }
-        Mock Get-RemoteConfig { , (ConvertTo-Byte $served) }
+        Mock Get-RemoteConfig { if ($script:serverDown) { throw (New-Failure 2 'No answer.') }; , (ConvertTo-Byte $script:served) }
         Mock Assert-ConfigLoad {}
-        Mock Test-TelegrafRunning { $true }
-        Mock Restart-Telegraf {}
         Mock Write-RefreshEvent {}
         Mock Write-Host {}
     }
@@ -321,17 +486,19 @@ Describe 'Invoke-Refresh' {
     It 'does nothing if the config is the same' {
         $script:served = $good
         Invoke-Refresh $root | Should -Be 0
-        Should -Invoke Restart-Telegraf -Times 0 -Exactly
+        $starts.Count | Should -Be 0
         Should -Invoke Write-RefreshEvent -Times 0 -Exactly
-        Test-Path $previous | Should -BeFalse
+        @(Get-ChildItem $folder).Count | Should -Be 1
     }
 
     It 'installs a changed config, keeps the previous one, and restarts Telegraf' {
         Invoke-Refresh $root | Should -Be 0
-        [IO.File]::ReadAllText($current) | Should -BeExactly $served
-        [IO.File]::ReadAllText($previous) | Should -BeExactly $good
+        Get-Text $paths.Current | Should -BeExactly $served
+        Get-Text $paths.Previous | Should -BeExactly $good
+        @(Get-ChildItem $folder).Count | Should -Be 2
+        $starts | Should -Be $served
         Should -Invoke Get-RemoteConfig -Times 1 -Exactly -ParameterFilter { $Url -eq 'https://influxdb.example.com/api/v2/telegrafs/0123456789abcdef' -and $Token -eq $script:token }
-        Should -Invoke Restart-Telegraf -Times 1 -Exactly -ParameterFilter { $Name -eq 'telegraf' }
+        Should -Invoke Start-Telegraf -Times 1 -Exactly -ParameterFilter { $Name -eq 'telegraf' }
         Should -Invoke Write-RefreshEvent -Times 1 -Exactly -ParameterFilter { $ExitCode -eq 0 }
     }
 
@@ -347,24 +514,24 @@ Describe 'Invoke-Refresh' {
     It 'sees a difference in line endings only' {
         $script:served = $good -replace "`n", "`r`n"
         Invoke-Refresh $root | Should -Be 0
-        [IO.File]::ReadAllText($current) | Should -BeExactly $served
-        Should -Invoke Restart-Telegraf -Times 1 -Exactly
+        Get-Text $paths.Current | Should -BeExactly $served
+        $starts.Count | Should -Be 1
     }
 
     It 'replaces an older previous config' {
-        [IO.File]::WriteAllText($previous, 'older')
+        [IO.File]::WriteAllText($paths.Previous, 'older')
         Invoke-Refresh $root | Should -Be 0
-        [IO.File]::ReadAllText($previous) | Should -BeExactly $good
+        Get-Text $paths.Previous | Should -BeExactly $good
     }
 
     It 'installs the config if there was none' {
-        Remove-Item $current
+        Remove-Item $paths.Current
         Invoke-Refresh $root | Should -Be 0
-        [IO.File]::ReadAllText($current) | Should -BeExactly $served
+        Get-Text $paths.Current | Should -BeExactly $served
     }
 
     It 'leaves Telegraf and its config alone if <Name>' -TestCases @(
-        @{ Name = 'the download fails'; Code = 2; Setup = { Mock Get-RemoteConfig { throw (New-Failure 2 'No answer.') } } }
+        @{ Name = 'the download fails'; Code = 2; Setup = { $script:serverDown = $true } }
         @{ Name = 'the config does not load'; Code = 3; Setup = { Mock Assert-ConfigLoad { throw (New-Failure 3 'Not valid.') } } }
         @{ Name = 'the config has no inputs'; Code = 3; Setup = { $script:served = '[[outputs.file]]' } }
         @{ Name = 'the config is empty'; Code = 3; Setup = { $script:served = '' } }
@@ -376,26 +543,201 @@ Describe 'Invoke-Refresh' {
         param ($Code, $Setup)
         . $Setup
         Invoke-Refresh $root | Should -Be $Code
-        [IO.File]::ReadAllText($current) | Should -BeExactly $good
-        #Nothing else is left in the folder, such as the rejected config or the lock
-        @(Get-ChildItem $folder).Count | Should -Be 1
-        Should -Invoke Restart-Telegraf -Times 0 -Exactly
+        Get-Text $paths.Current | Should -BeExactly $good
+        $starts.Count | Should -Be 0
         Should -Invoke Write-RefreshEvent -Times 1 -Exactly -ParameterFilter { $ExitCode -eq $Code }
+        #Only a rejected config is kept, with the reason
+        $kept = if ($Code -eq 3) { 'telegraf.conf', 'telegraf.rejected.conf', 'telegraf.rejected.json' } else { 'telegraf.conf' }
+        (Get-ChildItem $folder).Name | Sort-Object | Should -Be $kept
+        if ($Code -eq 3) { Get-Text $paths.Rejected | Should -BeExactly $served }
     }
 
-    It 'reports it if Telegraf does not come back, and says where the previous config is' {
-        Mock Restart-Telegraf { throw (New-Failure 5 'Telegraf stopped again.') }
-        Invoke-Refresh $root | Should -Be 5
-        [IO.File]::ReadAllText($previous) | Should -BeExactly $good
-        Should -Invoke Write-RefreshEvent -Times 1 -Exactly -ParameterFilter { $ExitCode -eq 5 -and $Message.Contains($previous) }
+    It 'skips a config that is not valid, until the server has another one' {
+        $script:served = '[[outputs.file]]'
+        Invoke-Refresh $root | Should -Be 3
+        Invoke-Refresh $root | Should -Be 3
+        #The second time, it was neither checked nor reported again
+        Should -Invoke Assert-ConfigLoad -Times 1 -Exactly
+        Should -Invoke Write-RefreshEvent -Times 1 -Exactly
+        $script:served = "$good#fixed"
+        Invoke-Refresh $root | Should -Be 0
+        Get-Text $paths.Current | Should -BeExactly $served
+        Test-Path $paths.Rejected | Should -BeFalse
+        Test-Path $paths.Reason | Should -BeFalse
     }
 
-    It 'updates the config of a stopped Telegraf, but does not start it' {
-        Mock Test-TelegrafRunning { $false }
+    It 'tries a rejected config again with -Force' {
+        Mock Assert-ConfigLoad { if ($script:invalid) { throw (New-Failure 3 'Not valid.') } }
+        $script:invalid = $true
+        Invoke-Refresh $root | Should -Be 3
+        $script:invalid = $false
+        Invoke-Refresh $root | Should -Be 3
+        Invoke-Refresh $root -Force | Should -Be 0
+        Get-Text $paths.Current | Should -BeExactly $served
+    }
+
+    It 'goes back to the previous config if Telegraf does not stay running on the new one' {
+        $script:unusable = @($served)
+        Invoke-Refresh $root | Should -Be 4
+        Get-Text $paths.Current | Should -BeExactly $good
+        Get-Text $paths.Rejected | Should -BeExactly $served
+        Test-Path $paths.Unproven | Should -BeFalse
+        $state | Should -Be 'Running'
+        $starts | Should -Be $served, $good
+        Should -Invoke Write-RefreshEvent -Times 1 -Exactly -ParameterFilter { $ExitCode -eq 4 }
+
+        #Then it is skipped, without an event
+        Invoke-Refresh $root | Should -Be 4
+        $starts.Count | Should -Be 2
+        Should -Invoke Write-RefreshEvent -Times 1 -Exactly
+    }
+
+    It 'tries a config that was rolled back again after 24 hours' {
+        $script:unusable = @($served)
+        Invoke-Refresh $root | Should -Be 4
+        $reason = Get-Text $paths.Reason | ConvertFrom-Json
+        $reason.time = [DateTime]::UtcNow.AddHours(-24.1).ToString('o')
+        [IO.File]::WriteAllText($paths.Reason, (ConvertTo-Json $reason))
+        $script:unusable = @()
+        Invoke-Refresh $root | Should -Be 0
+        Get-Text $paths.Current | Should -BeExactly $served
+    }
+
+    It 'forgets a rejected config when the server has the current one again' {
+        $rejected = $served
+        $script:unusable = @($rejected)
+        Invoke-Refresh $root | Should -Be 4
+        $script:served = $good
+        Invoke-Refresh $root | Should -Be 0
+        Test-Path $paths.Rejected | Should -BeFalse
+        #So putting it back is a change
+        $script:served = $rejected
+        $script:unusable = @()
+        Invoke-Refresh $root | Should -Be 0
+        Get-Text $paths.Current | Should -BeExactly $rejected
+    }
+
+    It 'does not blame the new config if Telegraf does not run on the previous one either' {
+        $script:unusable = $good, $served
         Invoke-Refresh $root | Should -Be 5
-        [IO.File]::ReadAllText($current) | Should -BeExactly $served
-        Should -Invoke Restart-Telegraf -Times 0 -Exactly
+        Get-Text $paths.Current | Should -BeExactly $good
+        Test-Path $paths.Rejected | Should -BeFalse
+        Test-Path $paths.Unproven | Should -BeFalse
         Should -Invoke Write-RefreshEvent -Times 1 -Exactly -ParameterFilter { $ExitCode -eq 5 }
+        #The next refresh tries it again
+        $script:unusable = @($good)
+        Invoke-Refresh $root | Should -Be 0
+        Get-Text $paths.Current | Should -BeExactly $served
+    }
+
+    It 'does not blame the new config if Telegraf cannot be stopped' {
+        Mock Stop-Telegraf { throw (New-Failure 5 'Telegraf could not be stopped.') }
+        Invoke-Refresh $root | Should -Be 5
+        Test-Path $paths.Rejected | Should -BeFalse
+        #The next refresh goes on from there
+        Mock Stop-Telegraf {}
+        $script:serverDown = $true
+        Invoke-Refresh $root | Should -Be 2
+        Get-Text $paths.Current | Should -BeExactly $served
+        Test-Path $paths.Unproven | Should -BeFalse
+    }
+
+    It 'starts a stopped Telegraf, and reports it, if <Name>' -TestCases @(
+        @{ Name = 'the config is the same'; Code = 0; Setup = { $script:served = $good } }
+        @{ Name = 'the server is down'; Code = 2; Setup = { $script:serverDown = $true } }
+        @{ Name = 'the config was rejected before'; Code = 3; Setup = { Save-Rejection $paths (ConvertTo-Byte $served) 3 } }
+    ) {
+        param ($Code, $Setup)
+        . $Setup
+        $script:state = 'Stopped'
+        Invoke-Refresh $root | Should -Be $Code
+        $state | Should -Be 'Running'
+        $starts | Should -Be $good
+        Should -Invoke Write-RefreshEvent -Times 1 -Exactly -ParameterFilter { $ExitCode -eq $Code -and $Message -match 'was started' }
+    }
+
+    It 'does not go back if Telegraf no longer runs on a config that has not changed' {
+        [IO.File]::WriteAllText($paths.Previous, 'older')
+        $script:served = $good
+        $script:state = 'Stopped'
+        $script:unusable = @($good)
+        Invoke-Refresh $root | Should -Be 5
+        Get-Text $paths.Current | Should -BeExactly $good
+        Get-Text $paths.Previous | Should -BeExactly 'older'
+        Should -Invoke Write-RefreshEvent -Times 1 -Exactly -ParameterFilter { $ExitCode -eq 5 }
+    }
+
+    It 'installs a new config that makes a stopped Telegraf run again' {
+        $script:state = 'Stopped'
+        $script:unusable = @($good)
+        Invoke-Refresh $root | Should -Be 0
+        Get-Text $paths.Current | Should -BeExactly $served
+        $state | Should -Be 'Running'
+    }
+
+    It 'does nothing at all if the service is disabled' {
+        $script:startMode = 'Disabled'
+        $script:state = 'Stopped'
+        Invoke-Refresh $root | Should -Be 0
+        $starts.Count | Should -Be 0
+        Get-Text $paths.Current | Should -BeExactly $good
+        Should -Invoke Get-RemoteConfig -Times 0 -Exactly
+        Should -Invoke Write-RefreshEvent -Times 0 -Exactly
+        Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { "$Object" -match 'disabled' }
+    }
+
+    #Kills the refresh before the first thing it changes, then before the second, and so on until it is no longer reached
+    It 'recovers from an interruption at every step, <Name>' -TestCases @(
+        @{ Name = 'when the new config works'; NewWorks = $true; OldWorks = $true }
+        @{ Name = 'when the new config does not work'; NewWorks = $false; OldWorks = $true }
+        @{ Name = 'when neither config works'; NewWorks = $false; OldWorks = $false }
+    ) {
+        param ($NewWorks, $OldWorks)
+        $new = $served
+        $script:unusable = @(if (-not $NewWorks) { $new }; if (-not $OldWorks) { $good })
+        for ($at = 1; $at -lt 50; $at++)
+        {
+            Get-ChildItem $folder | Remove-Item
+            [IO.File]::WriteAllText($paths.Current, $good)
+            $script:state = 'Running'
+            $script:steps = 0
+            $script:killAt = $at
+            $script:killed = $false
+            $null = Invoke-Refresh $root
+            if (-not $killed) { break }
+            $where = "after an interruption at step $at"
+            $config = Get-Text $paths.Current
+            $config | Should -BeIn $good, $new -Because "there must be a complete config $where"
+            $script:killAt = 0
+            $script:killed = $false
+            $script:starts = @()
+
+            #The server is down, so what was interrupted has to be finished without it
+            $script:serverDown = $true
+            $null = Invoke-Refresh $root
+            Test-Path $paths.Unproven | Should -BeFalse -Because "nothing may stay unfinished $where"
+            if ($config -ceq $new -and -not $NewWorks) { Get-Text $paths.Current | Should -BeExactly $good -Because "it must go back $where" }
+            if ($config -ceq $new -and $NewWorks) { Get-Text $paths.Current | Should -BeExactly $new -Because "it must go on $where" }
+
+            #The server is back, and everything ends as it would have without the interruption
+            $script:serverDown = $false
+            $code = Invoke-Refresh $root
+            $code | Should -Be $(if ($NewWorks) { 0 } elseif ($OldWorks) { 4 } else { 5 }) -Because $where
+            Get-Text $paths.Current | Should -BeExactly $(if ($NewWorks) { $new } else { $good }) -Because $where
+            if ($NewWorks -or $OldWorks) { $state | Should -Be 'Running' -Because $where }
+            @($starts -ceq $new).Count | Should -BeLessOrEqual 2 -Because "a config must not be tried over and over $where"
+            foreach ($file in $paths.Unproven, $paths.New, $paths.Partial, $paths.Lock) { Test-Path $file | Should -BeFalse -Because $where }
+
+            #Then it is quiet
+            if ($NewWorks -or $OldWorks)
+            {
+                $count = $starts.Count
+                $null = Invoke-Refresh $root
+                $starts.Count | Should -Be $count -Because "the refresh after that has nothing to do $where"
+            }
+        }
+        $at | Should -BeGreaterThan 9
+        $at | Should -BeLessThan 50
     }
 
     It 'removes the token from every message' {
@@ -407,7 +749,7 @@ Describe 'Invoke-Refresh' {
 
     It 'keeps its exit code if the event log cannot be written' {
         Mock Write-RefreshEvent { throw 'No event log.' }
-        Mock Get-RemoteConfig { throw (New-Failure 2 'No answer.') }
+        $script:serverDown = $true
         Invoke-Refresh $root | Should -Be 2
     }
 }

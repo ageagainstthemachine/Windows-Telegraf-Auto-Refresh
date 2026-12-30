@@ -10,8 +10,10 @@ The start of version 2. It is not finished, and has no release yet.
 
 - New PowerShell scripts for Windows 10, Server 2016 and newer, with Telegraf 1.32 and newer:
   - `Install-TelegrafAutoRefresh.ps1` takes its settings as parameters, and asks for the token without showing it, or reads it from a file.
+    Run it again to change the address, token, interval or `telegraf.exe`, or without parameters to move to newer versions. If anything fails, everything is put back as it was.
   - `Update-TelegrafConfig.ps1` runs every hour, and restarts Telegraf only if the configuration has changed and is valid. It writes changes, rejected configurations and failures to the event log.
-  - `Uninstall-TelegrafAutoRefresh.ps1` removes everything the installer added, and nothing else.
+    If Telegraf doesn't keep running on a new configuration, it goes back to the previous one. It also starts a stopped Telegraf, and finishes an update that was interrupted.
+  - `Uninstall-TelegrafAutoRefresh.ps1` removes everything the installer added, and nothing else. It doesn't matter if parts are already missing.
   - `Install.cmd` and `Uninstall.cmd` start these with a double-click.
 
 ### Changed

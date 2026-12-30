@@ -30,13 +30,15 @@ jobs:
   test:
     name: ${{ matrix.suite }} tests (${{ matrix.os }}, Telegraf ${{ matrix.telegraf }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        suite: [Update, EndToEnd] # the names of the test files, side by side to save time
+        suite: [Update, Install, EndToEnd, RefreshFailures, ChangeFailures, InstallFailures] # the names of the test files, side by side to save time
         os: [windows-2022, windows-2025]
         telegraf: ["1.32.0", "1.41.0"] # the oldest supported version and a current one
+        exclude:
+          - { suite: Install, telegraf: "1.32.0" } # doesn't use Telegraf
     defaults:
       run:
         shell: powershell # Windows PowerShell 5.1

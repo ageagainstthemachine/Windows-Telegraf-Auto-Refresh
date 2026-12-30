@@ -34,7 +34,7 @@ Telegraf has its own option for this, `--config-url-watch-interval`, but it does
 - A GUI or central management
 - Downloading or updating Telegraf itself
 - InfluxDB 1.x or 3.x
-- Upgrading an existing installation. Users uninstall the old version first.
+- Upgrading from the old batch scripts. Users uninstall them first.
 - More than one Telegraf service per machine
 - Code signing the scripts
 - Running Telegraf as an account other than LocalSystem

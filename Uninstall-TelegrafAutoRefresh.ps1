@@ -1,5 +1,5 @@
 #Requires -Version 5.1 -PSEdition Desktop
-#Removes what Install-TelegrafAutoRefresh.ps1 installed, and nothing else.
+#Removes what Install-TelegrafAutoRefresh.ps1 installed, and nothing else. It doesn't matter if parts of it are missing.
 #Run it as administrator, or double-click Uninstall.cmd. The exit code is 0 on success and 1 on failure.
 
 #The helpers are not cmdlets, so they need no -WhatIf
@@ -14,7 +14,7 @@ $env:PSModulePath = "$PSHOME\Modules"
 $serviceName = 'telegraf'
 $taskName = 'Telegraf Auto Refresh'
 $eventSource = 'TelegrafAutoRefresh'
-$serviceKey = "HKLM:\SYSTEM\CurrentControlSet\Services\$serviceName"
+$serviceKey = "SYSTEM\CurrentControlSet\Services\$serviceName"
 $installDir = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Telegraf'
 $configDir = Join-Path $installDir 'config'
 $telegraf = Join-Path $installDir 'telegraf.exe'
@@ -35,6 +35,7 @@ function Wait-Until([scriptblock] $Condition, [int] $Seconds = 30)
 #Waits, because Telegraf's files can stay in use for a moment after it has stopped
 function Remove-InstalledFile([string] $Path)
 {
+    if (-not [IO.File]::Exists($Path)) { return }
     $deleted = Wait-Until { try { [IO.File]::Delete($Path); $true } catch { $script:reason = $_.Exception.GetBaseException().Message; $false } }
     if (-not $deleted) { throw "$Path could not be deleted: $reason" }
 }
@@ -69,17 +70,15 @@ try
     #Never touch a Telegraf that was installed in another way. Ours runs our telegraf.exe with our config file.
     $service = Get-Service $serviceName -ErrorAction SilentlyContinue
     $task = Get-ScheduledTask -TaskPath '\' -TaskName $taskName -ErrorAction SilentlyContinue
-    if ($service)
+    $command = if (Test-Path "HKLM:\$serviceKey") { "$((Get-ItemProperty "HKLM:\$serviceKey").ImagePath)" }
+    $ignoreCase = [StringComparison]::OrdinalIgnoreCase
+    $ours = $command -and $command.StartsWith("`"$telegraf`" ", $ignoreCase) -and $command.IndexOf("`"$configDir\telegraf.conf`"", $ignoreCase) -ge 0
+    if (($service -or $command) -and -not $ours)
     {
-        $command = "$((Get-ItemProperty $serviceKey).ImagePath)"
-        $ignoreCase = [StringComparison]::OrdinalIgnoreCase
-        if (-not $command.StartsWith("`"$telegraf`" ", $ignoreCase) -or $command.IndexOf("`"$configDir\telegraf.conf`"", $ignoreCase) -lt 0)
-        {
-            throw 'The Telegraf on this computer was not installed with this version of the scripts. Nothing was changed.'
-        }
+        throw 'The Telegraf on this computer was not installed with this version of the scripts. Nothing was changed.'
     }
-    $installed = Test-Path -LiteralPath $settings
-    if (-not $service -and -not $task -and -not $installed)
+    $installed = $ours -or (Test-Path -LiteralPath $settings)
+    if (-not $installed -and -not $task -and -not [Diagnostics.EventLog]::SourceExists($eventSource))
     {
         Write-Host 'There is nothing to uninstall.'
         exit 0
@@ -99,32 +98,42 @@ try
     if ($service)
     {
         Write-Host 'Removing the Telegraf service and the token...'
+        #Windows refuses to stop a service that is still starting
+        $null = Wait-Until { $service.Refresh(); $service.Status -ne 'StartPending' }
         if ($service.Status -ne 'Stopped')
         {
-            $service.Stop()
+            if ($service.Status -ne 'StopPending') { $service.Stop() }
             #Telegraf first sends its last metrics, which takes a while if the server doesn't answer
             $service.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(120))
         }
         #Windows keeps a deleted service until nothing has it open anymore
         $service.Dispose()
         $output = & $sc delete $serviceName
-        if ($LASTEXITCODE -ne 0) { throw "Windows could not delete the service: $output" }
-        if (-not (Wait-Until { -not (Test-Path $serviceKey) }))
+        #1072 means that it was deleted before, and is waiting for that
+        if ($LASTEXITCODE -notin 0, 1072) { throw "Windows could not delete the service: $output" }
+        if (-not (Wait-Until { -not (Test-Path "HKLM:\$serviceKey") }))
         {
             throw 'Windows has not removed the service yet, because a program such as Services or Task Manager has it open. Close it, or restart the computer.'
         }
     }
-    foreach ($source in $serviceName, $eventSource)
+    #The key without a service, which an installation leaves behind if it is interrupted before Telegraf adds the service
+    elseif ($installed) { [Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($serviceKey, $false) }
+    foreach ($source in $(if ($installed) { $serviceName }), $eventSource)
     {
-        if ([Diagnostics.EventLog]::SourceExists($source)) { [Diagnostics.EventLog]::DeleteEventSource($source) }
+        if ($source -and [Diagnostics.EventLog]::SourceExists($source)) { [Diagnostics.EventLog]::DeleteEventSource($source) }
     }
 
     if ($installed)
     {
         Write-Host 'Removing the installed files...'
-        foreach ($name in 'telegraf.conf', 'telegraf.previous.conf', 'telegraf.new.conf', 'refresh.lock') { Remove-InstalledFile (Join-Path $configDir $name) }
+        #Most of these are only there if a refresh or a change was interrupted, or a config was rejected
+        foreach ($name in 'telegraf.conf', 'telegraf.previous.conf', 'telegraf.new.conf', 'telegraf.rejected.conf', 'telegraf.rejected.json',
+            'telegraf.unproven', 'telegraf.partial', 'telegraf.previous.exe', 'refresh.lock')
+        {
+            Remove-InstalledFile (Join-Path $configDir $name)
+        }
         #This script and settings.json go last, so that it can be run again if something fails before that
-        foreach ($name in 'telegraf.exe', 'Update-TelegrafConfig.ps1', 'Uninstall.cmd', 'Uninstall-TelegrafAutoRefresh.ps1', 'settings.json')
+        foreach ($name in 'telegraf.partial', 'telegraf.exe', 'Update-TelegrafConfig.ps1', 'Uninstall.cmd', 'Uninstall-TelegrafAutoRefresh.ps1', 'settings.json')
         {
             Remove-InstalledFile (Join-Path $installDir $name)
         }

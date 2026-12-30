@@ -2,20 +2,19 @@
 #Downloads the Telegraf config, and restarts Telegraf only if the config has changed and is valid.
 #A scheduled task runs this as SYSTEM. To run it by hand, use a PowerShell window opened as administrator.
 #
-#Each result has an exit code. All but "nothing changed" are also written to the Application event log, from the
-#source TelegrafAutoRefresh, with the event ID 1000 + the exit code:
-#  0  the config is up to date (no event), or it was updated
+#Each result has an exit code. It is also written to the Application event log, from the source TelegrafAutoRefresh, with
+#the event ID 1000 + the exit code. There is no event if nothing was done.
+#  0  the config is up to date, or it was updated
 #  1  unexpected error
 #  2  the download failed
-#  3  the config was rejected
-#  4  reserved for going back to the previous config
+#  3  the new config is not valid
+#  4  Telegraf did not stay running on the new config, so the previous one was put back
 #  5  Telegraf is not running
 
 #The helpers are not cmdlets, so they need no -WhatIf
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '')]
-[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Force')]
 param (
-    #Tries a config again that was rejected before. For now every refresh does that, so this changes nothing yet.
+    #Tries a config again that was rejected before (exit codes 3 and 4)
     [switch] $Force
 )
 $ErrorActionPreference = 'Stop'
@@ -166,26 +165,72 @@ function Assert-ConfigLoad([string] $Telegraf, [string] $Path)
     }
 }
 
-#Written through to the disk, so that a power cut can't leave an empty file in place of the config
-function Write-ConfigFile([string] $Path, [byte[]] $Config)
+#The files in the config folder. Only administrators and SYSTEM can read them.
+function Get-ConfigPath([string] $Root)
 {
-    $stream = [IO.File]::Create($Path)
+    $folder = Join-Path $Root 'config'
+    @{
+        #The config that Telegraf uses, and the one it used before
+        Current  = "$folder\telegraf.conf"
+        Previous = "$folder\telegraf.previous.conf"
+        #A download that is still being checked
+        New      = "$folder\telegraf.new.conf"
+        #The last config that was rejected, and why and when
+        Rejected = "$folder\telegraf.rejected.conf"
+        Reason   = "$folder\telegraf.rejected.json"
+        #Holds the hash of a new config from just before it is put in place until Telegraf has proven to run on it
+        Unproven = "$folder\telegraf.unproven"
+        #Each of these files is written under this name first
+        Partial  = "$folder\telegraf.partial"
+        Lock     = "$folder\refresh.lock"
+    }
+}
+
+#Replaces the target in one step. Whatever happens, there is either the old or the new file, and it is complete.
+function Move-File([string] $Path, [string] $Target)
+{
+    #[IO.File]::Replace takes two steps, and a power cut between them would leave no file at all. This part of .NET uses
+    #the one Windows function that takes a single step.
+    Add-Type -AssemblyName Microsoft.VisualBasic
+    [Microsoft.VisualBasic.FileIO.FileSystem]::MoveFile($Path, $Target, $true)
+}
+
+#Writes the whole content to the disk under another name first, so that a power cut can't leave half a file
+function Write-ConfigFile([string] $Path, [byte[]] $Content)
+{
+    $partial = Join-Path (Split-Path $Path) 'telegraf.partial'
+    $stream = [IO.File]::Create($partial)
     try
     {
-        $stream.Write($Config, 0, $Config.Length)
+        $stream.Write($Content, 0, $Content.Length)
         $stream.Flush($true)
     }
     finally { $stream.Close() }
+    Move-File $partial $Path
 }
 
-function Test-SameContent([string] $Path, [byte[]] $Config)
+function Remove-ConfigFile([string[]] $Path)
 {
-    [IO.File]::Exists($Path) -and [Linq.Enumerable]::SequenceEqual([byte[]] [IO.File]::ReadAllBytes($Path), $Config)
+    foreach ($file in $Path) { [IO.File]::Delete($file) }
+}
+
+function Get-ContentHash([byte[]] $Content)
+{
+    $sha256 = [Security.Cryptography.SHA256]::Create()
+    try { [BitConverter]::ToString($sha256.ComputeHash($Content)).Replace('-', '') }
+    finally { $sha256.Dispose() }
+}
+
+#Says whether the file exists and has the content with this hash
+function Test-ContentHash([string] $Path, [string] $Hash)
+{
+    [IO.File]::Exists($Path) -and (Get-ContentHash ([IO.File]::ReadAllBytes($Path))) -eq $Hash
 }
 
 #Only one refresh at a time. The lock is a file in the restricted folder, because any user could take a named mutex
 #and block the refresh with it. Windows removes the file when the refresh ends, however it ends.
-function Open-RefreshLock([string] $Path, [int] $Seconds = 60)
+#Waits long enough for a refresh that restarts Telegraf on a new config, and then again on the previous one.
+function Open-RefreshLock([string] $Path, [int] $Seconds = 300)
 {
     $limit = (Get-Date).AddSeconds($Seconds)
     while ($true)
@@ -197,7 +242,7 @@ function Open-RefreshLock([string] $Path, [int] $Seconds = 60)
             #is just removing the file. Anything else won't go away by waiting.
             $reason = $_.Exception.GetBaseException().HResult -band 0xFFFF
             if ($reason -notin 5, 32) { throw }
-            if ((Get-Date) -gt $limit) { if ($reason -eq 32) { throw 'Another refresh is still running.' } else { throw } }
+            if ((Get-Date) -gt $limit) { if ($reason -eq 32) { throw 'Another refresh or an installation is still running.' } else { throw } }
             Start-Sleep -Milliseconds 500
         }
     }
@@ -216,31 +261,158 @@ function Get-ServiceToken([string] $Name)
     return $line.Substring('INFLUX_TOKEN='.Length)
 }
 
-function Test-TelegrafRunning([string] $Name)
+#State, StartMode and ProcessId of the service. These texts are the same in every display language.
+function Get-TelegrafState([string] $Name)
 {
-    (Get-Service $Name).Status -eq 'Running'
+    $service = Get-CimInstance Win32_Service -Filter "Name='$Name'"
+    if (-not $service) { throw "The service $Name is not installed." }
+    return $service
 }
 
-#Also starts Telegraf if it is stopped
-function Restart-Telegraf([string] $Name)
+#Windows refuses to stop a service that is still starting
+function Wait-TelegrafStart([string] $Name)
 {
+    for ($second = 0; $second -lt 60 -and (Get-TelegrafState $Name).State -eq 'Start Pending'; $second++) { Start-Sleep -Seconds 1 }
+}
+
+function Stop-Telegraf([string] $Name)
+{
+    Wait-TelegrafStart $Name
     $service = Get-Service $Name
     try
     {
-        if ($service.Status -ne 'Stopped')
-        {
-            $service.Stop()
-            #Telegraf first sends its last metrics, which takes a while if the server doesn't answer
-            $service.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(120))
-        }
-        $service.Start()
-        $service.WaitForStatus('Running', [TimeSpan]::FromSeconds(60))
+        if ($service.Status -notin 'Stopped', 'StopPending') { $service.Stop() }
+        #Telegraf first sends its last metrics, which takes a while if the server doesn't answer
+        $service.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(120))
     }
-    catch { throw (New-Failure 5 "Telegraf could not be restarted: $($_.Exception.GetBaseException().Message)") }
+    catch { throw (New-Failure 5 "Telegraf could not be stopped: $($_.Exception.GetBaseException().Message)") }
     finally { $service.Dispose() }
-    #Telegraf says it is running before it has tried its inputs and outputs, so look again a little later
-    Start-Sleep -Seconds 10
-    if (-not (Test-TelegrafRunning $Name)) { throw (New-Failure 5 'Telegraf stopped again right after it was started.') }
+}
+
+#Telegraf says it is running before it has tried its outputs. If one can't connect, it waits 15 seconds, tries once more,
+#and then stops. So this watches it for a minute, in which it must stay the same process.
+function Start-Telegraf([string] $Name, [int] $WatchSeconds = 60)
+{
+    $service = Get-Service $Name
+    try { $service.Start() }
+    catch { throw (New-Failure 5 "Telegraf could not be started: $($_.Exception.GetBaseException().Message)") }
+    finally { $service.Dispose() }
+    Wait-TelegrafStart $Name
+    $started = Get-TelegrafState $Name
+    for ($second = 0; $second -le $WatchSeconds; $second++)
+    {
+        $now = Get-TelegrafState $Name
+        if ($now.State -ne 'Running' -or $now.ProcessId -ne $started.ProcessId)
+        {
+            throw (New-Failure 5 "Telegraf stopped again $second seconds after it was started. The Application event log can have the reason, from the source $Name.")
+        }
+        if ($second -lt $WatchSeconds) { Start-Sleep -Seconds 1 }
+    }
+}
+
+function Restart-Telegraf([string] $Name)
+{
+    Stop-Telegraf $Name
+    Start-Telegraf $Name
+}
+
+#Remembers a rejected config, so that the next refresh doesn't try it again. The reason goes last, because it is what counts.
+function Save-Rejection([hashtable] $Paths, [byte[]] $Config, [int] $ExitCode)
+{
+    Write-ConfigFile $Paths.Rejected $Config
+    $reason = ConvertTo-Json @{ hash = Get-ContentHash $Config; exitCode = $ExitCode; time = [DateTime]::UtcNow.ToString('o') }
+    Write-ConfigFile $Paths.Reason ([Text.Encoding]::UTF8.GetBytes($reason))
+}
+
+#Returns why this config was rejected before, or nothing if it should be tried
+function Get-Rejection([hashtable] $Paths, [byte[]] $Config)
+{
+    try
+    {
+        $reason = [IO.File]::ReadAllText($Paths.Reason) | ConvertFrom-Json
+        $time = [DateTime]::Parse($reason.time, [Globalization.CultureInfo]::InvariantCulture, 'RoundtripKind')
+    }
+    #Missing or damaged. Trying the config again does no harm.
+    catch { return }
+    if ($reason.hash -ne (Get-ContentHash $Config) -or $reason.exitCode -notin 3, 4) { return }
+    #A config that isn't valid stays that way. One that was rolled back may only have failed because the server it sends to
+    #was down, so it gets another chance after a day. A time in the future means that the clock was set back.
+    $hours = ([DateTime]::UtcNow - $time).TotalHours
+    if ($reason.exitCode -eq 4 -and ($hours -lt 0 -or $hours -ge 24)) { return }
+    return $reason
+}
+
+#Puts a new config in place, not proven yet. If this is interrupted, Resume-Config can tell how far it got.
+function Set-NewConfig([hashtable] $Paths, [byte[]] $Config)
+{
+    Remove-ConfigFile $Paths.Reason, $Paths.Rejected
+    if (-not [IO.File]::Exists($Paths.Current)) { Remove-ConfigFile $Paths.Previous }
+    #The installer can get here while the service is disabled and the current config isn't proven. Then the previous one stays.
+    elseif (-not [IO.File]::Exists($Paths.Unproven)) { Write-ConfigFile $Paths.Previous ([IO.File]::ReadAllBytes($Paths.Current)) }
+    Write-ConfigFile $Paths.Unproven ([Text.Encoding]::ASCII.GetBytes((Get-ContentHash $Config)))
+    Write-ConfigFile $Paths.Current $Config
+}
+
+#Restarts Telegraf on the new config that was put in place, and goes back to the previous one if it doesn't stay running
+function Confirm-NewConfig([hashtable] $Paths, [string] $Name)
+{
+    $config = [IO.File]::ReadAllBytes($Paths.Current)
+    #If it is already saved as rejected, it has failed before, and going back was interrupted
+    if (-not (Test-ContentHash $Paths.Rejected (Get-ContentHash $config)))
+    {
+        #If Telegraf can't be stopped, that is not the fault of the new config. The next refresh goes on from here.
+        Stop-Telegraf $Name
+        try
+        {
+            Start-Telegraf $Name
+            Remove-ConfigFile $Paths.Unproven
+            return
+        }
+        catch
+        {
+            if ($_.Exception.GetBaseException().Data['ExitCode'] -ne 5) { throw }
+            Write-Host "$($_.Exception.GetBaseException().Message) Going back to the previous config..."
+        }
+        if (-not [IO.File]::Exists($Paths.Previous))
+        {
+            Remove-ConfigFile $Paths.Unproven
+            throw (New-Failure 5 'Telegraf did not stay running on the new config, and there is no previous one to go back to.')
+        }
+        Write-ConfigFile $Paths.Rejected $config
+    }
+    Write-ConfigFile $Paths.Current ([IO.File]::ReadAllBytes($Paths.Previous))
+    Confirm-PreviousConfig $Paths $Name
+}
+
+#The last part of going back: the previous config is in place again, and Telegraf still has to run on it.
+#This always ends in an error, because the new config was not used.
+function Confirm-PreviousConfig([hashtable] $Paths, [string] $Name)
+{
+    Stop-Telegraf $Name
+    try { Start-Telegraf $Name }
+    catch
+    {
+        if ($_.Exception.GetBaseException().Data['ExitCode'] -ne 5) { throw }
+        #Then the new config isn't to blame, so it is not remembered, and the next refresh tries it again
+        Remove-ConfigFile $Paths.Rejected
+        Remove-ConfigFile $Paths.Unproven
+        throw (New-Failure 5 "Telegraf does not stay running on the new config, and not on the previous one either, which is in place again.`r`n$($_.Exception.GetBaseException().Message)")
+    }
+    Save-Rejection $Paths ([IO.File]::ReadAllBytes($Paths.Rejected)) 4
+    Remove-ConfigFile $Paths.Unproven
+    throw (New-Failure 4 "The new config is kept in $($Paths.Rejected). It is tried again when it changes, after 24 hours, or with -Force.")
+}
+
+#Finishes what a refresh was doing when it was interrupted, such as by a power cut. Returns whether there was something to finish.
+function Resume-Config([hashtable] $Paths, [string] $Name)
+{
+    if (-not [IO.File]::Exists($Paths.Unproven)) { return $false }
+    $hash = [IO.File]::ReadAllText($Paths.Unproven)
+    if (Test-ContentHash $Paths.Current $hash) { Confirm-NewConfig $Paths $Name; return $true }
+    if (Test-ContentHash $Paths.Rejected $hash) { Confirm-PreviousConfig $Paths $Name }
+    #Interrupted just before the new config was put in place, so nothing has changed
+    Remove-ConfigFile $Paths.Unproven
+    return $false
 }
 
 function Write-RefreshEvent([int] $ExitCode, [string] $Message)
@@ -250,72 +422,121 @@ function Write-RefreshEvent([int] $ExitCode, [string] $Message)
 }
 
 #One refresh. Returns the exit code.
-function Invoke-Refresh([string] $Root = $PSScriptRoot)
+function Invoke-Refresh([string] $Root = $PSScriptRoot, [switch] $Force)
 {
-    $telegraf = Join-Path $Root 'telegraf.exe'
-    $folder = Join-Path $Root 'config'
-    $current = Join-Path $folder 'telegraf.conf'
-    $previous = Join-Path $folder 'telegraf.previous.conf'
-    $new = Join-Path $folder 'telegraf.new.conf'
+    $paths = Get-ConfigPath $Root
     $token = ''
     $lock = $null
     $code = 0
-    $changed = $false
+    $log = $false
+    #What was done before the download, and why Telegraf isn't running if it could not be started
+    $before = ''
+    $down = ''
     try
     {
-        $lock = Open-RefreshLock (Join-Path $folder 'refresh.lock')
+        $lock = Open-RefreshLock $paths.Lock
         $settings = Get-Content -LiteralPath (Join-Path $Root 'settings.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-        $url = Assert-ConfigUrl $settings.configUrl
-        $token = Get-ServiceToken $settings.serviceName
-        $config = Get-RemoteConfig $url $token
-        $running = Test-TelegrafRunning $settings.serviceName
-
-        if (Test-SameContent $current $config) { $message = 'The config has not changed.' }
+        $name = $settings.serviceName
+        if ((Get-TelegrafState $name).StartMode -eq 'Disabled') { $message = 'The Telegraf service is disabled, so nothing was done.' }
         else
         {
-            Write-ConfigFile $new $config
-            Assert-ConfigLoad $telegraf $new
-            Assert-Plugin $config
-            #One step for Windows, so there is always a complete config in place. The old one becomes the previous one.
-            if ([IO.File]::Exists($current)) { [IO.File]::Replace($new, $current, $previous) }
-            else { [IO.File]::Move($new, $current) }
-            $changed = $true
-            $message = 'The config was updated.'
-            if ($running)
+            #First everything that doesn't need the server, because that can be down
+            Wait-TelegrafStart $name
+            if (Resume-Config $paths $name)
             {
-                Restart-Telegraf $settings.serviceName
+                $log = $true
+                $before = "An interrupted update was finished, and Telegraf was restarted.`r`n"
+            }
+            elseif ((Get-TelegrafState $name).State -ne 'Running')
+            {
+                try
+                {
+                    Restart-Telegraf $name
+                    $log = $true
+                    $before = "Telegraf was not running, and was started.`r`n"
+                }
+                catch
+                {
+                    #The server may have a config that Telegraf does run on, so this goes on
+                    $down = $_.Exception.GetBaseException()
+                    if ($down.Data['ExitCode'] -ne 5) { throw }
+                    $down = $down.Message
+                }
+            }
+
+            $url = Assert-ConfigUrl $settings.configUrl
+            $token = Get-ServiceToken $name
+            $config = Get-RemoteConfig $url $token
+            if (Test-ContentHash $paths.Current (Get-ContentHash $config))
+            {
+                #If the server gets the rejected config again after this, that is a change
+                Remove-ConfigFile $paths.Reason, $paths.Rejected
+                $message = 'The config has not changed.'
+            }
+            elseif (-not $Force -and ($rejection = Get-Rejection $paths $config))
+            {
+                $code = [int] $rejection.exitCode
+                $message = "The server still has the config that was rejected before, so it was skipped. To try it again, use -Force."
+            }
+            else
+            {
+                try
+                {
+                    Write-ConfigFile $paths.New $config
+                    Assert-ConfigLoad (Join-Path $Root 'telegraf.exe') $paths.New
+                    Assert-Plugin $config
+                }
+                catch
+                {
+                    if ($_.Exception.GetBaseException().Data['ExitCode'] -eq 3) { Save-Rejection $paths $config 3 }
+                    throw
+                }
+                $log = $true
+                Set-NewConfig $paths $config
+                Confirm-NewConfig $paths $name
+                $down = ''
                 $message = 'The config was updated, and Telegraf was restarted.'
             }
+            if ($down) { throw (New-Failure 5 $message) }
         }
-        if (-not $running) { throw (New-Failure 5 "$message Telegraf is not running, and was not started.") }
     }
     catch
     {
+        $log = $true
         $problem = $_.Exception.GetBaseException()
         $code = if ($problem.Data['ExitCode']) { $problem.Data['ExitCode'] } else { 1 }
         $what = switch ($code)
         {
-            2 { 'The config could not be downloaded. Telegraf was left as it is.' }
-            3 { 'The new config was rejected. Telegraf was left as it is.' }
-            5 { 'Telegraf is not running.' }
+            2 { 'The config could not be downloaded. Telegraf keeps the one it has.' }
+            3 { 'The new config was rejected. Telegraf keeps the one it has.' }
+            4 { 'Telegraf did not stay running on the new config, so the previous one was put back.' }
+            5 { 'Telegraf is not running as it should.' }
             default { 'The refresh failed.' }
         }
         $message = "$what`r`n$($problem.Message)"
-        if ($changed -and $code -eq 5) { $message += "`r`nThe config from before this refresh is in $previous." }
+        #That Telegraf isn't running matters more than what is wrong with the download
+        if ($down -and $code -ne 4)
+        {
+            $message = "Telegraf is not running, and could not be started.`r`n$down`r`n$($problem.Message)"
+            $code = 5
+        }
     }
     finally
     {
         if ($lock)
         {
-            [IO.File]::Delete($new)
+            #If this fails, the next refresh overwrites and removes them
+            try { Remove-ConfigFile $paths.New, $paths.Partial }
+            catch { Write-Host "A temporary file could not be removed: $($_.Exception.GetBaseException().Message)" }
             $lock.Close()
         }
     }
 
+    $message = $before + $message
     #No message should ever contain the token. This makes sure.
     if ($token) { $message = $message.Replace($token, '(token)') }
     Write-Host $message
-    if ($changed -or $code -ne 0)
+    if ($log)
     {
         try { Write-RefreshEvent $code $message }
         catch { Write-Host "This could not be written to the event log: $($_.Exception.GetBaseException().Message)" }
@@ -335,7 +556,7 @@ if ($MyInvocation.InvocationName -ne '.')
     #As SYSTEM, only load modules that belong to Windows, not from other folders in the search path
     $modulePath = $env:PSModulePath
     $env:PSModulePath = "$PSHOME\Modules"
-    try { $exitCode = Invoke-Refresh }
+    try { $exitCode = Invoke-Refresh -Force:$Force }
     finally { $env:PSModulePath = $modulePath }
     exit $exitCode
 }
