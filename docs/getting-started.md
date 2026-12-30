@@ -47,18 +47,19 @@ If this computer may already have Telegraf, or the older scripts of this project
 
 You will create three things: a place to store the metrics, a config, and a token. At the end you have an address and a token to use in part 2.
 
-The names of buttons below are from InfluxDB 2.10. Other 2.x versions can look a little different.
+The names of buttons below are from InfluxDB 2.10. Other 2.x versions can look a little different. InfluxDB shows some names in capital letters, such as **CREATE BUCKET**.
 
 ### Create a bucket
 
 A **bucket** is a named place in InfluxDB where metrics are stored.
 
 1. In a web browser, open your server address and sign in.
-2. In the menu on the left, choose **Load Data**, then **Buckets**.
-3. Click **Create Bucket**.
-4. Under **Name**, type `windows`.
-5. Under **Delete Data**, choose **Never**, or choose **Older Than** and a time if old metrics should be deleted.
-6. Click **Create**.
+2. Look at the menu on the left. If it shows only icons, click the button at the very bottom of it. Now you see the names too.
+3. In that menu, choose **Load Data**, then **Buckets**.
+4. Click **Create Bucket**.
+5. Under **Name**, type `windows`.
+6. Under **Delete Data**, choose **Never**, or choose **Older Than** and a time if old metrics should be deleted.
+7. Click **Create**.
 
 **You should see** `windows` in the list of buckets.
 
@@ -113,6 +114,7 @@ The config you have only measures the processor. This adds memory and disks, and
    [agent]
      interval = "10s"
      flush_interval = "10s"
+     logformat = "eventlog"
 
    # Where to send the metrics
    [[outputs.influxdb_v2]]
@@ -144,7 +146,7 @@ The config you have only measures the processor. This adds memory and disks, and
 
 **You should see** your text again when you click the name of the config once more.
 
-**What it means:** Telegraf measures every 10 seconds (`interval`), and sends every 10 seconds (`flush_interval`). Each `inputs` part is something to measure, and each `outputs` part is a place to send it. More about this is in [What the config must look like](configuration.md#what-the-config-must-look-like).
+**What it means:** Telegraf measures every 10 seconds (`interval`), and sends every 10 seconds (`flush_interval`). It writes its messages to the [event log](glossary.md#event-log) of Windows (`logformat`), so that you can find out what is wrong if no metrics arrive. Each `inputs` part is something to measure, and each `outputs` part is a place to send it. More about this is in [What the config must look like](configuration.md#what-the-config-must-look-like).
 
 ## Part 2: install on the Windows computer
 

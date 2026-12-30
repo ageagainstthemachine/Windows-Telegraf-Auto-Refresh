@@ -26,7 +26,7 @@ These protections are tested automatically on Windows Server 2022 and 2025, with
 
 ### How the token can still leak
 
-- **Through the config.** If the config uses `$INFLUX_TOKEN` under `[global_tags]`, Telegraf writes the token to the event log, where every user of the computer can read it. Only use it in the `token` line of an output.
+- **Through the config.** If the config uses `$INFLUX_TOKEN` under `[global_tags]`, Telegraf writes the token to its messages. With `logformat = "eventlog"`, as in our example, those are in the event log, where every user of the computer can read them. Only use it in the `token` line of an output.
 - **Through an old variable.** If the installer warns that the machine-wide variable `INFLUX_TOKEN` is set, every user can read what is in it. If no other program needs it, delete it in a [PowerShell window as administrator](glossary.md#powershell-window-as-administrator):
 
   ```powershell

@@ -164,6 +164,7 @@ The config is a text in a format named [TOML](glossary.md#toml). This is a compl
 [agent]
   interval = "10s"
   flush_interval = "10s"
+  logformat = "eventlog"
 
 # Where to send the metrics
 [[outputs.influxdb_v2]]
@@ -187,7 +188,8 @@ To edit it in InfluxDB, go to **Load Data > Telegraf**, click the name of the co
 - It needs **at least one input** (something to measure) and **at least one output** (a place to send it). Lines that start with `#` are comments, and don't count.
 - **`urls`** must be an address that the Windows computer can reach. InfluxDB fills in the address your browser used. If that is `localhost`, change it.
 - **`token`** must stay `"$INFLUX_TOKEN"`, with the quotation marks. Telegraf replaces it with the token you gave the installer.
-- **Never use `$INFLUX_TOKEN` under `[global_tags]`.** Telegraf writes those tags to the event log, where every user of the computer can read them.
+- **`logformat = "eventlog"`** makes Telegraf write its messages to the [event log](glossary.md#event-log). Without it, a Telegraf service only reports there that it starts and stops, and errors that keep it from starting. You then can't see why metrics don't arrive. While the server can't be reached, this adds an error every few seconds.
+- **Never use `$INFLUX_TOKEN` under `[global_tags]`.** Telegraf writes those tags to its messages, and so to the event log, where every user of the computer can read them.
 
 Many computers can use the same config. Telegraf adds the name of the computer to all metrics, as `host`.
 

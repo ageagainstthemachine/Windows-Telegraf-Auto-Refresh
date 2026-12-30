@@ -58,13 +58,21 @@ Or with the mouse:
 
 ### See what Telegraf itself says
 
-Telegraf writes its own messages to the same log, with the source `telegraf`:
+Telegraf writes to the same log, with the source `telegraf`:
 
 ```powershell
 Get-EventLog -LogName Application -Source telegraf -Newest 20 | Format-List TimeGenerated, EntryType, Message
 ```
 
-Telegraf marks its messages: `E!` is an error, `W!` is a warning, and `I!` is just information. Look for the entries that contain `E!`. If a message starts with `The description for Event ID`, the real text is at its end, after `The following information is part of the event:`. This is normal after Telegraf has been removed, for example because an installation failed.
+Look for entries with `Error` after `EntryType`. `Warning` and `Information` are usually harmless.
+
+**If you only see that Telegraf starts and stops,** for example `Telegraf is running...`, the config doesn't tell it to write its other messages here. Add this line under `[agent]` in the config, [run a refresh by hand](#run-a-refresh-by-hand), wait a minute, and look again:
+
+```toml
+  logformat = "eventlog"
+```
+
+If a message starts with `The description for Event ID`, the real text is at its end, after `The following information is part of the event:`. This is normal after Telegraf has been removed, for example because an installation failed.
 
 ### See whether everything is there
 
@@ -343,7 +351,7 @@ You see one of these:
 
 What to do:
 
-1. [See what Telegraf itself says](#see-what-telegraf-itself-says). Look for `E!` at the time it stopped.
+1. [See what Telegraf itself says](#see-what-telegraf-itself-says). Look for an `Error` at the time it stopped.
 2. Fix what it names. Common causes:
 
    | Cause | Fix |
@@ -359,7 +367,7 @@ What to do:
 ## Telegraf is running, but no metrics arrive
 
 1. In InfluxDB, check the bucket, and a time range that covers the last few minutes: [Check that metrics arrive](getting-started.md#part-3-check-that-metrics-arrive).
-2. [See what Telegraf itself says](#see-what-telegraf-itself-says). Look for lines that contain `outputs.influxdb_v2`:
+2. [See what Telegraf itself says](#see-what-telegraf-itself-says). Look for errors that contain `outputs.influxdb_v2`:
 
    | It contains | What to do |
    |---|---|
