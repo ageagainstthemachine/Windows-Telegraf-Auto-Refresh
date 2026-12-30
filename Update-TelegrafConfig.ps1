@@ -345,10 +345,10 @@ function Get-Rejection([hashtable] $Paths, [byte[]] $Config)
     #Missing or damaged. Trying the config again does no harm.
     catch { return }
     if ($reason.hash -ne (Get-ContentHash $Config) -or $reason.exitCode -notin 3, 4) { return }
-    #A config that isn't valid stays that way. One that was rolled back may only have failed because the server it sends to
-    #was down, so it gets another chance after a day. A time in the future means that the clock was set back.
+    #After a day it gets another chance, because the cause can be gone without a change of the config: the server that Telegraf
+    #sends to was down, or a file that the config names was missing. A time in the future means that the clock was set back.
     $hours = ([DateTime]::UtcNow - $time).TotalHours
-    if ($reason.exitCode -eq 4 -and ($hours -lt 0 -or $hours -ge 24)) { return }
+    if ($hours -lt 0 -or $hours -ge 24) { return }
     return $reason
 }
 
@@ -489,7 +489,7 @@ function Invoke-Refresh([string] $Root = $PSScriptRoot, [switch] $Force)
             elseif (-not $Force -and ($rejection = Get-Rejection $paths $config))
             {
                 $code = [int] $rejection.exitCode
-                $message = "The server still has the config that was rejected before, so it was skipped. To try it again, use -Force."
+                $message = "The server still has the config that was rejected before, so it was skipped. It is tried again when it changes, after 24 hours, or with -Force."
             }
             else
             {

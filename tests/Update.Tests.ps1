@@ -428,12 +428,13 @@ Describe 'Get-Rejection' {
 
     It 'remembers a config with exit code <Code> that was rejected <Hours> hours ago: <Remembered>' -TestCases @(
         @{ Code = 3; Hours = 0; Remembered = $true }
-        @{ Code = 3; Hours = 1000; Remembered = $true }
-        @{ Code = 3; Hours = -1000; Remembered = $true }
+        @{ Code = 3; Hours = 23.9; Remembered = $true }
+        @{ Code = 3; Hours = 24.1; Remembered = $false }
         @{ Code = 4; Hours = 0; Remembered = $true }
         @{ Code = 4; Hours = 23.9; Remembered = $true }
         @{ Code = 4; Hours = 24.1; Remembered = $false }
         #The clock was set back
+        @{ Code = 3; Hours = -1; Remembered = $false }
         @{ Code = 4; Hours = -1; Remembered = $false }
     ) {
         param ($Code, $Hours, $Remembered)

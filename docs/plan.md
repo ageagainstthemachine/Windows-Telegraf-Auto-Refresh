@@ -1,6 +1,6 @@
 # Plan
 
-Status: milestones 1 and 2 are **done**. The details of milestones 3 and 4 were **approved** on 2026-12-30. Implements [spec.md](spec.md).
+Status: milestones 1 to 3 are **done**. The details of milestones 3 and 4 were **approved** on 2026-12-30, and the retry of configs that fail their check was added the same day. Implements [spec.md](spec.md).
 
 | Milestone | Result | Release |
 |---|---|---|
@@ -149,7 +149,7 @@ Whatever goes wrong, Telegraf ends up running on the last config that worked, an
   - **Watch longer.** After a restart, watch Telegraf for 60 seconds instead of 10. If an output can't connect, Telegraf waits 15 seconds, tries once more and then stops, so 10 seconds is too short.
   - **Roll back.** If Telegraf stops in that time, put the previous config back, start Telegraf, and end with exit code 4 and event 1004. If it doesn't run on the previous config either, end with exit code 5.
   - **Remember.** Keep the config that failed as `config\telegraf.rejected.conf`. Skip it until the server has a different one, or until `-Force`. Skipping ends with the same exit code as the rejection, but writes no new event, so the log doesn't fill up every hour.
-  - **Try a rolled-back config again after 24 hours.** A config that fails its check stays bad, but one that was rolled back may only have failed because the server it sends to was down.
+  - **Try a rejected config again after 24 hours.** One that was rolled back may only have failed because the server it sends to was down. One that failed its check may name a file, such as a certificate, that was missing on the machine.
   - **Start a stopped Telegraf,** unless its service is disabled. Wait first if it is still stopping.
   - **Finish what was interrupted.** If the computer is switched off between saving a new config and restarting Telegraf, the next refresh notices that and restarts it.
 - **Accepted when:** unit tests cover each decision, including an interruption at each step.
