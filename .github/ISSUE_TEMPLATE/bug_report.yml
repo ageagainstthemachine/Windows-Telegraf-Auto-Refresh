@@ -1,0 +1,57 @@
+name: Something doesn't work
+description: Report a problem with installing, refreshing or uninstalling
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Everyone can read this. Don't paste a token.** Also remove passwords, and names or addresses that you want to keep private.
+
+        Please look in [Troubleshooting](https://github.com/ageagainstthemachine/Windows-Telegraf-Auto-Refresh/blob/main/docs/troubleshooting.md) first.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: message
+    attributes:
+      label: Exact message
+      description: The text in the window, or the event from the source TelegrafAutoRefresh. Remove tokens.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Version of this project
+      placeholder: 2.0.0
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Version of Windows
+      placeholder: Windows Server 2022
+    validations:
+      required: true
+  - type: input
+    id: telegraf
+    attributes:
+      label: Version of Telegraf
+      placeholder: 1.41.0
+    validations:
+      required: true
+  - type: textarea
+    id: config
+    attributes:
+      label: Telegraf config
+      description: Only if it matters. Remove tokens, passwords and private addresses.
+      render: toml
+  - type: checkboxes
+    id: checked
+    attributes:
+      label: Before you send this
+      options:
+        - label: There is no token or password in this report.
+          required: true

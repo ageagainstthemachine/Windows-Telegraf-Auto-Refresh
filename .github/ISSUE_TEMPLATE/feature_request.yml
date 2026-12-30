@@ -1,0 +1,19 @@
+name: Idea or question
+description: Suggest a change, or say what is unclear in the documentation
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Everyone can read this. Don't paste a token.** Also remove passwords, and names or addresses that you want to keep private.
+  - type: textarea
+    id: need
+    attributes:
+      label: What do you need?
+      description: What are you trying to do, and what is in the way?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Do you have a solution in mind?
