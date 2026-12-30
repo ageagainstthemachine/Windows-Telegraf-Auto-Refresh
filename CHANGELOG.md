@@ -2,9 +2,15 @@
 
 All notable changes to this project are described here. Versions follow [Semantic Versioning](https://semver.org).
 
-## [Unreleased]
+## [2.0.0]
 
-The start of version 2. It is not finished, and has no release yet.
+New PowerShell scripts replace the batch scripts. They work with current versions of Telegraf, protect the token, and only restart Telegraf when the configuration has changed and works.
+
+**Start here:** [Getting started](https://github.com/ageagainstthemachine/Windows-Telegraf-Auto-Refresh/blob/v2.0.0/docs/getting-started.md) explains every step, also if you have never used InfluxDB or PowerShell.
+
+**If you have the old batch scripts installed,** [remove them first](https://github.com/ageagainstthemachine/Windows-Telegraf-Auto-Refresh/blob/v2.0.0/docs/uninstall.md#remove-the-old-scripts-first). Version 2 doesn't replace them by itself.
+
+It is tested automatically on Windows Server 2022 and 2025, with Telegraf 1.32.0 and 1.41.0. It has not been tested on Windows 10 or Server 2016. Windows 8, 8.1 and Server 2012 need version 1.0.0.
 
 ### Added
 

@@ -1,6 +1,6 @@
 # Plan
 
-Status: milestones 1 to 3 are **done**. The details of milestones 3 and 4 were **approved** on 2026-12-30, and the retry of configs that fail their check was added the same day. Implements [spec.md](spec.md).
+Status: milestones 1 to 3 are **done**, and so are 4.1 to 4.3. The details of milestones 3 and 4 were **approved** on 2026-12-30, and the retry of configs that fail their check was added the same day. Implements [spec.md](spec.md).
 
 | Milestone | Result | Release |
 |---|---|---|
