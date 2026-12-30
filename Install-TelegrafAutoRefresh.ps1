@@ -337,7 +337,6 @@ function Edit-Installation
         $state = (Get-TelegrafState $serviceName).State
         if ($restart -and $disabled -and $state -ne 'Stopped') { throw 'The Telegraf service is disabled, but still running. Stop it or enable it first.' }
         $stopped = $false
-        $script:outcome = 'Everything was put back as it was.'
 
         $undo.Push({ if ($stopped -and $state -ne 'Stopped') { Restart-Telegraf $serviceName } })
         #The small files are kept in memory. The last one is what makes a refresh finish a change of the config.
@@ -425,7 +424,13 @@ function Edit-Installation
     finally
     {
         if ($done) { $undo.Clear() }
-        if ($undo.Count) { Write-Host "It failed while $step. Putting everything back..." }
+        $undoing = $undo.Count -gt 0
+        if ($undoing)
+        {
+            Write-Host "It failed while $step. Putting everything back..."
+            #True until all of it is done, because Ctrl+C can also stop this
+            $script:outcome = 'Not everything could be put back. Run this again with the settings you want, or uninstall and install again.'
+        }
         while ($undo.Count)
         {
             $action = $undo.Pop()
@@ -434,9 +439,9 @@ function Edit-Installation
             {
                 $keep = $true
                 Write-Host "This could not be put back: $($_.Exception.GetBaseException().Message)" -ForegroundColor Red
-                $script:outcome = 'Not everything could be put back. Run this again with the settings you want, or uninstall and install again.'
             }
         }
+        if ($undoing -and -not $keep) { $script:outcome = 'Everything was put back as it was.' }
 
         $leftovers = $paths.New, $paths.Partial, "$installDir\telegraf.partial"
         if (-not $keep) { $leftovers += $oldTelegraf }
@@ -488,7 +493,11 @@ catch
 }
 finally
 {
-    #Ctrl+C
-    if (-not $ended) { Write-Host "It was interrupted.`n$outcome" -ForegroundColor Red }
     $env:PSModulePath = $modulePath
+    #Ctrl+C, after which the exit code would be 0
+    if (-not $ended)
+    {
+        Write-Host "It was interrupted.`n$outcome" -ForegroundColor Red
+        exit 1
+    }
 }

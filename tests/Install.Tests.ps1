@@ -134,6 +134,7 @@ Describe 'Edit-Installation' {
         Mock Start-Telegraf {
             Step-Change
             $script:starts++
+            $script:outcomeAtStart = $script:outcome
             $now = [IO.File]::ReadAllText($script:config)
             if ($now -cin $script:unusable) { throw (New-Failure 5 'Telegraf stopped again.') }
             $script:state = 'Running'
@@ -252,6 +253,9 @@ Describe 'Edit-Installation' {
         { Edit-Installation } | Should -Throw '*stopped again*'
         Get-Everything | Should -Be $before
         $outcome | Should -Be 'Everything was put back as it was.'
+        #Not before it is true, because Ctrl+C can stop it while it starts Telegraf again
+        $starts | Should -Be 2
+        $outcomeAtStart | Should -Match '^Not everything'
     }
 
     #First with an error in the first thing it changes, then in the second, and so on
