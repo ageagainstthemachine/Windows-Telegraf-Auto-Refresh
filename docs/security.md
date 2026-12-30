@@ -159,7 +159,7 @@ To do this without questions, or on many computers, give the new token in a file
 
 In InfluxDB, go to **Load Data > API Tokens**, and find the token by its description.
 
-- **Switch it off:** click its name, set **Active** to **Inactive**, and click **Save**. You can switch it on again in the same place.
+- **Switch it off:** click its name, then the switch next to **Active**, so that it says **Inactive**. Click **Save**. You can switch it on again in the same place.
 - **Delete it:** click the trash icon in its row, then **Confirm**. This can't be undone.
 
 A token also stops working if the InfluxDB user who created it is deleted.
