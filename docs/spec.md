@@ -34,7 +34,7 @@ Telegraf has its own option for this, `--config-url-watch-interval`, but it does
 - A GUI or central management
 - Downloading or updating Telegraf itself
 - InfluxDB 1.x or 3.x
-- Upgrading an existing installation. Users uninstall the old version first.
+- Upgrading from the old batch scripts. Users uninstall them first.
 - More than one Telegraf service per machine
 - Code signing the scripts
 - Running Telegraf as an account other than LocalSystem
@@ -74,7 +74,7 @@ Nothing else in the batch scripts changes. They keep `--service install`, becaus
 | R2 | If the config is unchanged, doesn't restart Telegraf. |
 | R3 | Rejects a config that fails `telegraf config check`, or that has no inputs or no outputs. |
 | R4 | Keeps the previous config. If Telegraf doesn't start and stay running on the new one, restores the previous config and starts Telegraf again. |
-| R5 | Doesn't retry a rejected config until it changes on the server, or the refresh is run with `-Force`. A config that was rolled back (R4) is also tried again after 24 hours, because the cause may have been temporary. |
+| R5 | Doesn't retry a rejected config until it changes on the server, or the refresh is run with `-Force`. It is also tried again after 24 hours, because the cause can be gone without a change on the server: the server that Telegraf sends to was down, or a file that the config names was missing on the machine. |
 | R6 | If the download fails, leaves Telegraf and its config alone. |
 | R7 | If Telegraf is stopped, starts it. If its service is disabled, leaves it alone. |
 | R8 | Writes changes, rejections and failures to the Windows Application event log, never including the token or the config's contents. |
