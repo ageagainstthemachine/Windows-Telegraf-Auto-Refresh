@@ -19,7 +19,7 @@ You change the configuration once, in InfluxDB, and every computer that uses it 
 |---|---|
 | Windows | 64-bit Windows 10, 11, Server 2016 or newer, and administrator rights on it |
 | Telegraf | 1.32.0 or newer. You download it separately. |
-| InfluxDB | An InfluxDB 2 server that the computer can reach directly. Versions 1 and 3 don't work with this, and proxies aren't supported. |
+| InfluxDB | An InfluxDB 2 server that the computer can reach directly. Versions 1 and 3 don't work with this, and [proxies](docs/glossary.md#proxy) aren't supported. |
 
 **What is tested:** installing, refreshing and uninstalling are tested automatically on Windows Server 2022 and 2025, with Telegraf 1.32.0 and 1.41.0.
 

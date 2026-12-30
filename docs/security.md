@@ -34,7 +34,23 @@ These protections are tested automatically on Windows Server 2022 and 2025, with
   ```
 
 - **Through a token file** that you forgot to delete after an [unattended installation](unattended-install.md#the-token-file).
-- **Through a network without encryption.** See the next section.
+- **Through a network without encryption.** See [http or https](#http-or-https).
+
+### Where the token is during an installation
+
+| Step | By hand | [Unattended](unattended-install.md#the-token-file) | [Remoting example](unattended-install.md#many-computers-with-powershell-remoting) |
+|---|---|---|---|
+| 1 | You type or paste it. It stays hidden. | You write it to a file, in a folder that only administrators and SYSTEM can read | You type or paste it on your own computer. It stays hidden, and isn't saved there. |
+| 2 | | | PowerShell remoting sends it to the other computer |
+| 3 | | | The example writes it to a file there, in a folder that only administrators and SYSTEM can read |
+| 4 | The installer sends it to InfluxDB to download the config, and stores it in the registry | The same | The same |
+| 5 | | You delete the file | The example deletes the folder with the file |
+
+The token is never part of a command, only the path of the file is.
+
+By default, PowerShell remoting checks who you are with one of two methods, Kerberos or NTLM. After that it encrypts everything it sends, even though it uses HTTP. This has nothing to do with the `http://` or `https://` of InfluxDB.
+
+The two methods differ in one point. If the other computer is in the same domain and you use its name, Kerberos also proves that you reached the right computer. With an IP address, or without a domain, NTLM is used, and that doesn't prove it, unless the other computer has a certificate for remoting. So use computer names in a domain where you can. Microsoft explains this in [Security considerations for PowerShell Remoting](https://learn.microsoft.com/en-us/powershell/scripting/security/remoting/winrm-security).
 
 ## http or https
 
@@ -65,7 +81,7 @@ Telegraf runs as [SYSTEM](glossary.md#system), with full control of the computer
 - Give access to the InfluxDB web page only to people who may control those computers.
 - Give no other token write access to Telegraf configs, unless a program needs it.
 
-The token that you install only reads the config, so someone who steals it can't use it to change the config.
+The token that you install can read the config, but not change it. So someone who steals that token can't take over your computers with it. They could read the config, and write false metrics to the bucket.
 
 ## What the token may do
 
@@ -105,28 +121,52 @@ One token per computer is better. All of them can still use the same config and 
 
 ## Replace the token
 
-Do this if the token may have leaked, or as often as your organization wants. In this order, nothing is interrupted for long:
+There are two cases. Both need a new token for the same config and bucket. Create it [by hand](#create-a-token-by-hand) and give it a description that you recognize, so that you can tell it from the old one.
 
-1. **Create a new token** for the same config and bucket: with **Generate New API Token** or [by hand](#create-a-token-by-hand).
-2. **Give it to each computer** that uses the old one. In a PowerShell window as administrator, [in the folder of the installer](configuration.md#changing-settings-later):
+### If the token may have leaked
 
-   ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File .\Install-TelegrafAutoRefresh.ps1 -ChangeToken
-   ```
+Stop the old token first. No metrics are stored from then until each computer has the new one, and some of them can be lost.
 
-   It asks for the new token, checks it by downloading the config, and restarts Telegraf. **You should see** a line that starts with `Done.` If the server doesn't accept the token, nothing changes, and the old one stays.
+1. **[Switch the old token off](#switch-a-token-off-or-delete-it).**
+2. **Create the new token.**
+3. **[Give it to each computer](#give-a-computer-the-new-token)** that used the old one.
+4. **[Check that metrics arrive](getting-started.md#part-3-check-that-metrics-arrive)** from each computer.
+5. **[Delete the old token](#switch-a-token-off-or-delete-it).**
 
+### If it is only time for a new one
+
+Keep the old token until the new one works. Then only the short restart of Telegraf interrupts the metrics.
+
+1. **Create the new token.**
+2. **[Give it to each computer](#give-a-computer-the-new-token)** that uses the old one.
 3. **[Check that new metrics arrive](getting-started.md#part-3-check-that-metrics-arrive)** from each computer.
-4. **Switch the old token off:** in **Load Data > API Tokens**, click its name, set **Active** to **Inactive**, and click **Save**.
-5. **After a day without problems, delete it** with the trash icon in its row, then **Confirm**.
+4. **[Switch the old token off](#switch-a-token-off-or-delete-it).** If metrics from a computer stop now, it still uses the old token: switch it on again, and do step 2 for that computer.
+5. **After a day without problems, [delete the old token](#switch-a-token-off-or-delete-it).**
 
-If the token leaked, do step 4 first. Metrics then stop until you finish step 2. Telegraf keeps a limited number of unsent metrics in memory, and the restart in step 2 can lose them.
+### Give a computer the new token
+
+In a PowerShell window as administrator, [in the folder of the installer](configuration.md#changing-settings-later):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\Install-TelegrafAutoRefresh.ps1 -ChangeToken
+```
+
+It asks for the new token, checks it by downloading the config, and restarts Telegraf. **You should see** a line that starts with `Done.` If the server doesn't accept the new token, the installer changes nothing on the computer.
+
+To do this without questions, or on many computers, give the new token in a file: [Change settings without questions](unattended-install.md#change-settings-without-questions).
+
+### Switch a token off, or delete it
+
+In InfluxDB, go to **Load Data > API Tokens**, and find the token by its description.
+
+- **Switch it off:** click its name, set **Active** to **Inactive**, and click **Save**. You can switch it on again in the same place.
+- **Delete it:** click the trash icon in its row, then **Confirm**. This can't be undone.
 
 A token also stops working if the InfluxDB user who created it is deleted.
 
 ## Check your download
 
-Each [release](https://github.com/ageagainstthemachine/Windows-Telegraf-Auto-Refresh/releases) has a file `SHA256SUMS.txt`, with a checksum: a long number that is different if even one letter of the zip file is. In the folder with the download, run:
+Each [release](https://github.com/ageagainstthemachine/Windows-Telegraf-Auto-Refresh/releases) has a file `SHA256SUMS.txt`, with a [checksum](glossary.md#checksum). In the folder with the download, run:
 
 ```powershell
 (Get-FileHash .\Windows-Telegraf-Auto-Refresh-2.0.0.zip).Hash

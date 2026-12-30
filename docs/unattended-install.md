@@ -4,17 +4,17 @@ How to install without anyone at the keyboard, on one computer or many. If you h
 
 ## The command
 
-In a program or window with administrator rights, in the folder that contains the scripts **and** `telegraf.exe`:
+In a program or window with administrator rights, in the folder that contains the scripts **and** `telegraf.exe` ([Get the files](getting-started.md#get-the-files)):
 
 ```powershell
 powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\Install-TelegrafAutoRefresh.ps1 -ConfigUrl 'https://influxdb.example.com:8086/api/v2/telegrafs/0123456789abcdef' -TokenFile 'C:\TelegrafSetup\token.txt'
 ```
 
-Replace the address and the path of the token file. All parameters are in [Installer parameters](configuration.md#installer-parameters).
+Replace the address and the path of the token file. [The token file](#the-token-file) shows how to make one. All parameters are in [Installer parameters](configuration.md#installer-parameters).
 
 - `-ConfigUrl` and `-TokenFile` must both be there, or the first installation would have to ask.
 - `-NonInteractive` makes it fail instead of waiting forever if it has to ask after all.
-- `-ExecutionPolicy Bypass` allows this one run of an unsigned script. It doesn't change the settings of the computer. If Group Policy only allows signed scripts, [this project doesn't work](troubleshooting.md#windows-does-not-let-the-script-run).
+- `-ExecutionPolicy Bypass` allows this one run of an unsigned script. It doesn't change the settings of the computer. If [Group Policy](glossary.md#group-policy) only allows signed scripts, [this project doesn't work](troubleshooting.md#windows-does-not-let-the-script-run).
 - Don't use `Install.cmd`. It opens another window and waits for a key.
 - It takes more than a minute, because it watches Telegraf for 60 seconds. If your tool has a time limit, set it to 15 minutes or more.
 
@@ -38,7 +38,7 @@ The installer reads the [token](glossary.md#token) from a file, because commands
 
 Step by step on one computer, in a [PowerShell window as administrator](glossary.md#powershell-window-as-administrator):
 
-1. Create a folder that only administrators and SYSTEM can open:
+1. Create a folder that only administrators and SYSTEM can open. If Windows says that it already exists, use another name, here and in the next steps:
 
    ```powershell
    New-Item -ItemType Directory 'C:\TelegrafSetup'
@@ -47,7 +47,7 @@ Step by step on one computer, in a [PowerShell window as administrator](glossary
 
    The two long numbers are the SYSTEM account and the Administrators group, in every language. **You should see** `Successfully processed 1 files; Failed processing 0 files`.
 
-2. Create the token file. Choose **Yes** if Notepad asks whether to create it. Paste the token, save, and close Notepad:
+2. Have the token ready: [What the token may do](security.md#what-the-token-may-do) shows how to create one. Then create the token file. Choose **Yes** if Notepad asks whether to create it. Paste the token, save, and close Notepad:
 
    ```powershell
    notepad 'C:\TelegrafSetup\token.txt'
@@ -66,6 +66,26 @@ The installer doesn't delete the token file itself, but its last line reminds yo
 Delete C:\TelegrafSetup\token.txt now, or keep it somewhere safe. It is no longer needed here.
 ```
 
+## Change settings without questions
+
+On a computer where this is already installed, run the installer with only what you want to change. Everything else stays as it is. All the examples in [Changing settings later](configuration.md#changing-settings-later) work with `-NonInteractive` too, except `-ChangeToken`, which asks for the token.
+
+**Replace the token:** [create the new one](security.md#replace-the-token), put it in [a token file](#the-token-file), and give that file. `-ChangeToken` isn't needed:
+
+```powershell
+powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\Install-TelegrafAutoRefresh.ps1 -TokenFile 'C:\TelegrafSetup\token.txt'
+```
+
+It downloads the config with the new token first. If the server doesn't accept it, the exit code is 1, and the old token stays. Delete the token file afterwards.
+
+**Several settings at once**, for example a new address, a new token and a refresh every 15 minutes:
+
+```powershell
+powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\Install-TelegrafAutoRefresh.ps1 -ConfigUrl 'https://influxdb.example.com:8086/api/v2/telegrafs/0123456789abcdef' -TokenFile 'C:\TelegrafSetup\token.txt' -RefreshMinutes 15
+```
+
+This replaces the installed scripts with the ones in the installer's folder, as [every run of the installer](configuration.md#what-running-the-installer-again-does) does.
+
 ## One token or many
 
 All computers can use the same config: Telegraf adds the name of each computer to its metrics, as `host`. For the token you can choose. One per computer is safer, a shared one is less work. See [One token per computer, or a shared one](security.md#one-token-per-computer-or-a-shared-one).
@@ -75,9 +95,11 @@ All computers can use the same config: Telegraf adds the name of each computer t
 > [!NOTE]
 > This is an **example** to adapt. Unlike the installer itself, it is not tested on real computers in this project. Try it on one computer first.
 
-PowerShell remoting runs commands on other computers over the network. It must be switched on there. It normally is on Windows Server. On Windows 10 and 11, an administrator has to run `Enable-PSRemoting` first. You need an account that is an administrator on all the computers.
+[PowerShell remoting](glossary.md#remoting) runs commands on other computers over the network. It must be switched on there. By default, it is on Windows Server. On Windows 10 and 11, an administrator has to run `Enable-PSRemoting` first. You need an account that is an administrator on all the computers.
 
-1. On your own computer, make a folder with the extracted scripts and `telegraf.exe`.
+[Where the token is during an installation](security.md#where-the-token-is-during-an-installation) says how the token gets to the other computers, and what protects it on the way.
+
+1. On your own computer, make a folder with the extracted scripts and `telegraf.exe`, as in [Get the files](getting-started.md#get-the-files). Have the address of the config and the token ready.
 2. Open a [PowerShell window as administrator](glossary.md#powershell-window-as-administrator).
 3. Save this as `rollout.ps1`, change the first three values, and run it with `powershell -NoProfile -ExecutionPolicy Bypass -File .\rollout.ps1`. It asks for the token once:
 
@@ -130,6 +152,8 @@ $results | Where-Object ExitCode -ne 0 | Format-List Computer, Output
 
 **You should see** a table with each computer and exit code 0. For the others, the output of the installer follows, and [Troubleshooting](troubleshooting.md#messages-from-the-installer) explains the messages.
 
+The same script also replaces the token on computers where this is already installed.
+
 To use a separate token for each computer, move the `Read-Host` line into the `foreach` loop, so that it asks for each one.
 
 ## Other tools
@@ -151,6 +175,8 @@ Any tool that can copy files and run a command as administrator or SYSTEM should
 ```powershell
 powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\Install-TelegrafAutoRefresh.ps1
 ```
+
+**Replace the token or change settings:** see [Change settings without questions](#change-settings-without-questions).
 
 **Watch many computers:** look for the [event IDs](troubleshooting.md#exit-codes-and-event-ids) 1001 to 1005 from the source `TelegrafAutoRefresh`. A rejected config is reported once, not every hour.
 

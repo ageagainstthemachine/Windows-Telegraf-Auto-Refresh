@@ -14,13 +14,17 @@ A named place in InfluxDB where metrics are stored. You choose how long it keeps
 
 A file with which a server proves who it is, for an `https://` address. Windows only accepts certificates from issuers that it trusts.
 
+### Checksum
+
+A long number calculated from a file. If even one letter of the file is different, so is the number. You use it to check that a download is complete and unchanged.
+
 ### Config
 
 Short for configuration. The text that tells Telegraf what to measure and where to send it. InfluxDB calls it a "Telegraf configuration".
 
 ### Config URL
 
-The address where InfluxDB offers the config, such as `https://influxdb.example.com:8086/api/v2/telegrafs/0123456789abcdef`. The last part is the ID of the config.
+The address where InfluxDB offers the config, such as `https://influxdb.example.com:8086/api/v2/telegrafs/0123456789abcdef`. The last part is the ID of the config: 16 characters, only digits and the letters a to f.
 
 ### Event log
 
@@ -29,6 +33,14 @@ The place where Windows and other programs write down what happened. You read it
 ### Exit code
 
 A number that a program returns when it ends. 0 means that it went well. The [exit codes of these scripts](troubleshooting.md#exit-codes-and-event-ids) say what happened.
+
+### Firewall
+
+A program or device that decides which network connections are allowed. It can keep a computer from reaching a server that works fine.
+
+### Group Policy
+
+Settings that an organization sets for all its Windows computers at once. You can't change them yourself.
 
 ### InfluxDB
 
@@ -46,9 +58,17 @@ A name that always means "this same computer". It never leads to another one.
 
 Measurements, such as "the processor was 12% busy at 10:15".
 
+### NTLM and Kerberos
+
+Two methods with which Windows computers check who someone is over the network.
+
 ### Organization
 
 A group of users, buckets and configs in InfluxDB. It got its name when the server was set up.
+
+### Parameter
+
+A setting that you type after the name of a script, such as `-RefreshMinutes 15`.
 
 ### Port
 
@@ -68,6 +88,10 @@ To open one:
 
 You should see `Administrator:` in the title of the window. To paste a command, right-click in the window.
 
+### Proxy
+
+A server in between, through which some organizations send all their network traffic. This project doesn't use it, but goes straight to InfluxDB.
+
 ### Refresh
 
 One run of `Update-TelegrafConfig.ps1`: download the config, and use it if it has changed and is valid. See [What happens on each refresh](how-it-works.md#what-happens-on-each-refresh).
@@ -75,6 +99,10 @@ One run of `Update-TelegrafConfig.ps1`: download the config, and use it if it ha
 ### Registry
 
 The database in which Windows keeps its settings. Paths in it start with a name such as `HKLM`. You can look at it with the program **Registry Editor**.
+
+### Remoting
+
+Short for PowerShell remoting: a part of Windows with which an administrator runs commands on other computers over the network.
 
 ### Scheduled task
 
@@ -107,3 +135,7 @@ The format in which a config is written. `[[inputs.cpu]]` starts a section, `nam
 ### Unattended
 
 Without anyone at the keyboard to answer questions.
+
+### Zip file
+
+One file that contains other files and folders, to download them together. Extract it before you use what is in it: right-click it, and choose **Extract All...**.

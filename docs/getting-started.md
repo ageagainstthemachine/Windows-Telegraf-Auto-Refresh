@@ -33,7 +33,7 @@ Check the address now, because most problems start there:
 
 | You see | What to do |
 |---|---|
-| The page can't be reached | Check the address for typing errors. Try `http://` instead of `https://`. If it still fails, a firewall may be in the way, or the server is off. Ask the person who runs it. |
+| The page can't be reached | Check the address for typing errors. Try `http://` instead of `https://`. If that works, you can use it, but the token is then [not encrypted](security.md#http-or-https) on its way through the network. If it still fails, a [firewall](glossary.md#firewall) may be in the way, or the server is off. Ask the person who runs it. |
 | A warning about a certificate or a connection that isn't private | The server uses a certificate that this computer doesn't trust, so the installation would fail too. See [Certificates](security.md#certificates). |
 | A version that starts with `1` or `3`, or another kind of page | This project only works with InfluxDB 2. |
 
@@ -41,7 +41,7 @@ Don't use an address with `localhost` in it. `localhost` always means "this same
 
 **Write down the address that worked.** The next parts call it *your server address*.
 
-If this computer already has Telegraf, or the older scripts of this project, [remove them first](uninstall.md#remove-the-old-scripts-first).
+If this computer may already have Telegraf, or the older scripts of this project, [find out which](uninstall.md#which-one-do-you-have), and remove them first. If you never installed either, go on.
 
 ## Part 1: prepare InfluxDB
 
@@ -97,7 +97,7 @@ A **token** is a long password for programs. InfluxDB makes one for you together
 11. **Compare the start of that address** with your server address, which you wrote down [before you started](#before-you-start). If they differ, for example because it says `localhost`, change the part before `/api` in Notepad. Example: `https://influxdb.example.com:8086/api/v2/telegrafs/0123456789abcdef`.
 12. Click **Finish**. Don't use **Listen for Data**: nothing is installed yet, so it would find nothing.
 
-**You should now have** two lines in Notepad: a token, and an address that ends in `/api/v2/telegrafs/` and 16 letters and digits. In InfluxDB, `Windows computers` is in the list on the **Telegraf** page.
+**You should now have** two lines in Notepad: a token, and an address that ends in `/api/v2/telegrafs/` and the ID of the config. The ID is 16 characters, only digits and the letters a to f. **Keep both** until the end of part 2. In InfluxDB, `Windows computers` is in the list on the **Telegraf** page.
 
 **If you closed the page too early,** click **Setup Instructions** next to the config in that list. It shows the address again. For the token, click **Generate New API Token** there, which makes a new one with the same access.
 
@@ -155,16 +155,17 @@ Do this part on the Windows computer. Bring the token and the address from Notep
 1. Open the [releases page](https://github.com/ageagainstthemachine/Windows-Telegraf-Auto-Refresh/releases) of this project. Find version 2.0.0, and click **Windows-Telegraf-Auto-Refresh-2.0.0.zip** under **Assets** to download it. If there is no list under **Assets**, click that word first.
 2. Download Telegraf for Windows: [telegraf-1.41.0_windows_amd64.zip](https://dl.influxdata.com/telegraf/releases/telegraf-1.41.0_windows_amd64.zip). It is a separate program by InfluxData, so it isn't in the first zip file.
 3. Open File Explorer, and go to your **Downloads** folder. **You should see** both zip files.
-4. Right-click **Windows-Telegraf-Auto-Refresh-2.0.0**, and choose **Properties**. If there is a box **Unblock** at the bottom, tick it. Click **OK**.
+
+   They are [zip files](glossary.md#zip-file): many files packed into one. Windows may hide the last part of file names, such as `.zip`, `.cmd` or `.exe`. This is normal.
+
+4. Right-click the zip file **Windows-Telegraf-Auto-Refresh-2.0.0**, and choose **Properties**. If there is a box **Unblock** at the bottom, tick it. Click **OK**.
 
    Windows marks files from the internet. This removes the mark, so that Windows doesn't stop the scripts later. If there is no such box, there is no mark, and you can go on.
 
 5. Right-click the same file, choose **Extract All...**, and click **Extract**. A new window opens.
 6. In that window, open the folder **Windows-Telegraf-Auto-Refresh-2.0.0**. **You should see** files named **Install** and **Uninstall**, a folder **docs**, and others. Leave this window open.
 
-   Windows may hide the last part of file names, such as `.cmd`. This is normal.
-
-7. Go back to the **Downloads** folder, and double-click **telegraf-1.41.0_windows_amd64**. In it, open the folder **telegraf-1.41.0**. **You should see** two files named **telegraf**.
+7. Go back to the **Downloads** folder, and double-click the zip file **telegraf-1.41.0_windows_amd64**. In it, open the folder **telegraf-1.41.0**. **You should see** two files named **telegraf**: the program itself (`telegraf.exe`), and an example config (`telegraf.conf`). You only need the program, because your config comes from InfluxDB.
 8. Click the one whose type is **Application** (`telegraf.exe`, by far the larger one), and press Ctrl+C to copy it.
 9. Go back to the window from step 6, click an empty place in it, and press Ctrl+V to paste. This can take a few seconds.
 
@@ -213,7 +214,7 @@ Press any key to close the window.
 | The message contains | What to do |
 |---|---|
 | `status 401` | The token is wrong. Copy it again, with everything after `INFLUX_TOKEN=`. |
-| `status 400` or `status 404` | The address of the config is wrong. It must end in exactly 16 letters and digits. Copy it again. |
+| `status 400` or `status 404` | The address of the config is wrong. It must end in the ID of the config: 16 characters, only digits and the letters a to f. Copy it again. |
 | `The config has no inputs`, `The config has no outputs` or `The config is not valid` | The text of the config is wrong. Do [Say what to measure](#say-what-to-measure) again. |
 | `could not be resolved`, `actively refused it` or `timed out` | The first part of the address is wrong, or the server can't be reached. Do the check in [Before you start](#before-you-start) again. |
 | `The token is empty, or contains spaces` | Pasting went wrong. Use a right-click to paste, not Ctrl+V. |
@@ -279,11 +280,11 @@ In the **Data Explorer**, `system` is now in the list under **Filter**. It can t
 
 ## Clean up
 
-1. Delete the token from Notepad, and any file you saved it in. The computer has its own protected copy, and you can always make a new token.
+1. Delete the token from Notepad, and any file you saved it in. You don't have to keep it. The computer has its own protected copy, and you can always make a new token.
 2. You can delete the two zip files and the extracted folder. If you want to change a setting later, you need them again. You can also download them again then.
 
 ## What next?
 
 - Add more to measure: see [What the config must look like](configuration.md#what-the-config-must-look-like).
-- Install on more computers: repeat part 2 with the same address, or use the [unattended installation](unattended-install.md). Read [One token per computer, or a shared one](security.md#one-token-per-computer-or-a-shared-one) first.
+- Install on more computers: repeat part 2 there. In InfluxDB, **Setup Instructions** next to the config shows the address again, and **Generate New API Token** makes a new token. Or use the [unattended installation](unattended-install.md). Read [One token per computer, or a shared one](security.md#one-token-per-computer-or-a-shared-one) first.
 - Read who can control the computer through the config: [Security](security.md#who-can-change-the-config-controls-the-computer).

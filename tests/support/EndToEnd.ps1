@@ -274,8 +274,8 @@ function Assert-TokenHidden([string[]] $ScriptNames, [string] $KnownEvent, [stri
         #As XML, which has everything that is in an event
         Get-WinEvent -FilterHashtable @{ LogName = $log; StartTime = $started } -ErrorAction SilentlyContinue | ForEach-Object {
             $xml = $_.ToXml()
-            #These have the values passed to cmdlets. The tests pass the token around themselves, so only the scripts count.
-            if ($_.Id -notin 800, 4103 -or $xml -match 'Host ?Application ?= ?[^\n]*(Install-TelegrafAutoRefresh|Update-TelegrafConfig)\.ps1') { $xml }
+            #These have the values passed to cmdlets, and errors. The tests pass the token around themselves, so only the scripts count.
+            if ($_.Id -notin 800, 4100, 4103 -or $xml -match 'Host ?Application ?= ?[^\n]*(Install-TelegrafAutoRefresh|Update-TelegrafConfig)\.ps1') { $xml }
         }
     }
     #Shows that the values passed to cmdlets were logged

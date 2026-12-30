@@ -14,8 +14,8 @@ A parameter is a setting that you type after the name of a script. The installer
 | Parameter | Meaning | First installation, if left out | Later, if left out |
 |---|---|---|---|
 | `-ConfigUrl` | The [address of the config](#the-address-of-the-config) | It asks | Stays as it is |
-| `-TokenFile` | A file that contains only the [token](glossary.md#token). There is no parameter for the token itself, because commands can be logged. | It asks for the token | The token stays as it is |
-| `-ChangeToken` | Ask for a new token. Has no value. | Not needed | The token stays as it is |
+| `-TokenFile` | A file that contains only the [token](glossary.md#token). There is no parameter for the token itself, because commands can be logged. **On an existing installation, this replaces the token**, without `-ChangeToken`. | It asks for the token | The token stays as it is |
+| `-ChangeToken` | Ask for a new token, and replace the old one. Has no value. Not needed with `-TokenFile`. | Not needed | The token stays as it is |
 | `-TelegrafPath` | The `telegraf.exe` to install | The one in the same folder as the installer | See [When telegraf.exe is replaced](#when-telegrafexe-is-replaced) |
 | `-RefreshMinutes` | Minutes between two refreshes, from 5 to 1440 (a day) | 60 | Stays as it is |
 
@@ -32,16 +32,17 @@ These can't be changed: the folder `C:\Program Files\Telegraf`, the name of the 
 
 It looks like `https://influxdb.example.com:8086/api/v2/telegrafs/0123456789abcdef`. In InfluxDB, find it under **Load Data > Telegraf > Setup Instructions** next to your config, in the line that starts with `telegraf --config`. InfluxDB puts in the address that *your browser* used, so replace `localhost` with a name that the Windows computer can reach.
 
+- It ends in the ID of the config: 16 characters, only digits and the letters a to f.
 - It must start with `https://` or `http://`. With `http://`, [the token isn't encrypted](security.md#http-or-https).
 - It can't contain a user name or password, `?` or `#`. Every user of the computer can read the address, so it must not hold anything secret.
-- The server must answer at exactly this address. Redirects to another address are not followed, and proxies are not used.
+- The server must answer at exactly this address. Redirects to another address are not followed, and [proxies](glossary.md#proxy) are not used.
 - The config can be at most 5 MB, and must arrive within 60 seconds.
 
 ## Changing settings later
 
 Run the installer again, with only the settings you want to change. Everything else stays as it is, including the token.
 
-1. Open the folder with the installer that you [extracted from the zip file](getting-started.md#get-the-files). If you deleted it, download and extract it again. You don't need `telegraf.exe` for this.
+1. Open the folder with the installer that you [extracted from the zip file](getting-started.md#get-the-files). If you deleted it, download and extract it again. If you get a newer version, this also [updates the scripts](#what-running-the-installer-again-does). You don't need `telegraf.exe` for this.
 2. Open a [PowerShell window as administrator](glossary.md#powershell-window-as-administrator).
 3. Go to that folder. Replace the path with yours:
 
@@ -63,9 +64,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Install-TelegrafAutoRefres
 powershell -NoProfile -ExecutionPolicy Bypass -File .\Install-TelegrafAutoRefresh.ps1 -ConfigUrl 'https://influxdb.example.com:8086/api/v2/telegrafs/0123456789abcdef'
 ```
 
-The installed token must be allowed to read the new config. If it isn't, add `-ChangeToken`.
+The installed token must be allowed to read the new config, and to write to the bucket in it. If it isn't, create a new token first, and add `-ChangeToken`.
 
-**Change the token.** It asks for the new one:
+**Change the token.** [Create the new one](security.md#replace-the-token) first. Then this asks for it:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\Install-TelegrafAutoRefresh.ps1 -ChangeToken
@@ -75,7 +76,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Install-TelegrafAutoRefres
 
 **If you see `ERROR:`**, look up the message in [Messages from the installer](troubleshooting.md#messages-from-the-installer). If something fails, the installer puts everything back as it was, and the last line says so.
 
-You can combine parameters in one command.
+You can combine parameters in one command. To do this without questions, see [Change settings without questions](unattended-install.md#change-settings-without-questions).
 
 ### What running the installer again does
 
@@ -99,8 +100,18 @@ If the new `telegraf.exe` doesn't accept the installed config, or doesn't keep r
 
 This works for a newer Telegraf, a newer version of this project, or both.
 
-1. Download and extract the version of this project that you want, as in [Get the files](getting-started.md#get-the-files).
-2. To update Telegraf too, copy the new `telegraf.exe` into that folder. To keep the installed Telegraf, make sure that there is no `telegraf.exe` in the folder.
+1. Download and extract the version of this project that you want, as in steps 1 to 6 of [Get the files](getting-started.md#get-the-files).
+2. To keep the installed Telegraf, make sure that there is no `telegraf.exe` in that folder, and go on with step 3. To update Telegraf too:
+   1. Open the [releases page of Telegraf](https://github.com/influxdata/telegraf/releases), and find the version you want.
+   2. Click the file whose name ends in `_windows_amd64.zip` to download it, such as `telegraf-1.41.0_windows_amd64.zip`. Next to it is its SHA256, a [checksum](glossary.md#checksum).
+   3. Check the download. In a PowerShell window, with the name of your file:
+
+      ```powershell
+      (Get-FileHash "$HOME\Downloads\telegraf-1.41.0_windows_amd64.zip").Hash
+      ```
+
+      **You should see** the same letters and digits as on the releases page. Capital or small letters don't matter. If they differ, delete the file and download it again.
+   4. Open the zip file. It contains a folder, such as `telegraf-1.41.0`, with `telegraf.exe` in it. Copy only `telegraf.exe` into the folder from step 1, next to `Install.cmd`.
 3. Double-click `Install.cmd`, and choose **Yes**.
 
 **You should see** a line that starts with `Done. The config is refreshed every`. It doesn't ask for the address or the token. If it does ask, there is no installation on this computer yet: press Ctrl+C to stop.
@@ -226,6 +237,8 @@ Such a config is rejected with `The config has no inputs, so Telegraf would not 
    ```
 
    If Telegraf isn't installed yet, use the path of the `telegraf.exe` you downloaded.
+
+Telegraf marks each line: `E!` is an error, `W!` a warning, and `I!` just information.
 
 **If the config is good,** there is no line with `E!`. A warning (`W!`) about "Strict environment variable handling" is normal.
 

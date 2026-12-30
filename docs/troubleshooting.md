@@ -64,7 +64,7 @@ Telegraf writes its own messages to the same log, with the source `telegraf`:
 Get-EventLog -LogName Application -Source telegraf -Newest 20 | Format-List TimeGenerated, EntryType, Message
 ```
 
-Look for the entries that contain `E!` or have the type `Error`. If a message starts with `The description for Event ID`, the real text is at its end, after `The following information is part of the event:`. This is normal after Telegraf has been removed, for example because an installation failed.
+Telegraf marks its messages: `E!` is an error, `W!` is a warning, and `I!` is just information. Look for the entries that contain `E!`. If a message starts with `The description for Event ID`, the real text is at its end, after `The following information is part of the event:`. This is normal after Telegraf has been removed, for example because an installation failed.
 
 ### See whether everything is there
 
@@ -135,7 +135,7 @@ The last line says what state the computer is in:
 | Last line | Meaning |
 |---|---|
 | `Nothing was changed.` | Fix the problem, and run it again |
-| `Nothing was installed.` | A first installation failed, and everything it added was removed. Fix the problem, and run it again. The lines `Removing the installed files...` and `Done. Telegraf was removed.` above it belong to this. |
+| `Nothing was installed.` | A first installation failed, and the computer is as it was before. Fix the problem, and run it again. The lines `Removing the installed files...` and `Done. Telegraf was removed.` further up are the installer cleaning up after the failed attempt. They don't mean that it worked, or that something else was removed. |
 | `Everything was put back as it was.` | A change failed. The old settings are in use again. |
 | `Not everything could be removed.` ... | Restart the computer, and run `Uninstall-TelegrafAutoRefresh.ps1` as in [Uninstall](uninstall.md#remove-this-version), from the folder you installed from. Then install again. |
 | `Not everything could be put back.` ... | Run the installer again with the settings you want. If that fails, [uninstall](uninstall.md) and install again. |
@@ -248,7 +248,7 @@ If the config in InfluxDB looks right, the address may lead to a web page instea
 |---|---|
 | `Windows protected your PC`, or a warning that the publisher could not be verified | The scripts aren't signed, so Windows can't tell who made them. If you downloaded them from [this project](https://github.com/ageagainstthemachine/Windows-Telegraf-Auto-Refresh/releases), choose **More info**, then **Run anyway**, or **Run**. |
 | `running scripts is disabled on this system` | Start the script with the full command, as on these pages: `powershell -NoProfile -ExecutionPolicy Bypass -File` and then the script. Or double-click the `.cmd` file. |
-| `is not digitally signed`, although you used `-ExecutionPolicy Bypass` | Group Policy of your organization only allows signed scripts. This project doesn't work then, and neither would its hourly refresh. Ask your administrator. |
+| `is not digitally signed`, although you used `-ExecutionPolicy Bypass` | [Group Policy](glossary.md#group-policy) of your organization only allows signed scripts. This project doesn't work then, and neither would its hourly refresh. Ask your administrator. |
 | `The argument` ... `to the -File parameter does not exist.` | You started `Install.cmd` inside the zip file: [extract it](getting-started.md#get-the-files) first. Or PowerShell is in another folder: go to the right one with `cd`. |
 | A message with `#requires` | You used PowerShell 7 or a very old version. Start the script with `powershell`, not `pwsh`. Windows 8 and older need [version 1.0.0](https://github.com/ageagainstthemachine/Windows-Telegraf-Auto-Refresh/blob/v1.0.0/README.md). |
 | You chose **No** when Windows asked for permission | The installer can't work without it. Start it again, and choose **Yes**. |
@@ -261,7 +261,7 @@ Telegraf keeps running on the config it has. The next refresh tries again, and y
 
 | Status | Meaning | What to do |
 |---|---|---|
-| `400` | The ID at the end of the address is not valid | It must be exactly 16 characters, digits and the letters a to f. Compare it with [the address in InfluxDB](configuration.md#the-address-of-the-config). |
+| `400` | The ID at the end of the address is not valid | It must be 16 characters, only digits and the letters a to f. Compare it with [the address in InfluxDB](configuration.md#the-address-of-the-config). |
 | `401` | The token is wrong, switched off or deleted, or it may not read this config | In InfluxDB, look under **Load Data > API Tokens** whether the token is there and active. To be sure, [create a new one and enter it](security.md#replace-the-token). |
 | `403` | The InfluxDB user who created the token may be switched off | Create a new token with another user, and [enter it](security.md#replace-the-token) |
 | `404` | There is no config with this ID | It may have been deleted. Compare the address with [the one in InfluxDB](configuration.md#the-address-of-the-config). |
@@ -274,7 +274,7 @@ Telegraf keeps running on the config it has. The next refresh tries again, and y
 |---|---|
 | `The remote name could not be resolved` | The name of the server is misspelled, or this computer can't find it. |
 | `actively refused it` | The computer was found, but nothing answers at that port. InfluxDB isn't running, or the port is wrong. If the address after it is `127.0.0.1` or `::1`, the address of the config contains `localhost`: use the real name of the server. |
-| `The operation has timed out` | Nothing answered. A firewall may be in the way, or the server is off. |
+| `The operation has timed out` | Nothing answered. A [firewall](glossary.md#firewall) may be in the way, or the server is off. |
 | `The remote certificate is invalid` | This computer doesn't trust the certificate of the server, it has expired, or it is for another name. See [Certificates](security.md#certificates). |
 | `The handshake failed due to an unexpected packet format.` | The address says `https://`, but the server only speaks `http://` |
 | `The connection closed before the whole config had arrived.`, `The download took more than 60 seconds.` | The network is slow or unreliable. Try again. |
